@@ -69,6 +69,11 @@ def free_port():
         return sock.getsockname()[1]
 
 
+# The first run of each is slow and then cached, so do them once, in turn.
+FIRST_CALCULATIONS = [
+    "/api/stocks", "/api/market-breadth", "/api/sector-rotation",
+    "/api/stocks/MSFT/prediction?horizon=30", "/api/stocks/NIFTY/prediction",
+]
 PAGES = [
     "/", "/nifty", "/stock/AAPL", "/screener?fast=1&market=US", "/compare",
     "/layouts", "/portfolio", "/alerts", "/notifications", "/planner",
@@ -119,8 +124,22 @@ class PlaywrightSmokeTests(unittest.TestCase):
             "STOCK_SECRET_KEY": "playwright-test-secret",
             "STOCK_TEST_PORT": str(api_port),
         })
+        cls._warm_up(api)
         cls._run(["node", vite, "preview", "--port", str(ui_port), "--strictPort"],
                  FRONTEND, f"{cls.url}/api/health", {"VITE_BACKEND_URL": api})
+
+    @classmethod
+    def _warm_up(cls, api):
+        context = cls.browser.new_context()
+        account = {"username": "warm_up", "password": "password123"}
+        session = context.request.get(f"{api}/api/auth/session").json()
+        context.request.post(f"{api}/api/auth/register", data=account,
+                             headers={"X-CSRF-Token": session["csrf_token"]})
+        for path in FIRST_CALCULATIONS:
+            response = context.request.get(api + path, timeout=300_000)
+            if not response.ok:
+                raise RuntimeError(f"{path} returned {response.status}")
+        context.close()
 
     @classmethod
     def _run(cls, command, cwd, ready_url, env):

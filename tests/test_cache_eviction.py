@@ -1,9 +1,14 @@
 """Shared caches are filled and trimmed by several request threads at once."""
 
+import os
 import sys
+import tempfile
 import threading
+import time
 import unittest
+from unittest import mock
 
+from backend.app_runtime import create_app
 from backend.perf import evict_oldest
 
 
@@ -41,6 +46,35 @@ class CacheEvictionTests(unittest.TestCase):
         finally:
             sys.setswitchinterval(interval)
         self.assertEqual(errors, [])
+
+
+class SharedCalculationTests(unittest.TestCase):
+    def test_simultaneous_breadth_requests_calculate_once(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        app = create_app(db_path=os.path.join(tmp.name, "t.db"),
+                         market_mode="simulated", start_live=False,
+                         auth_required=False)
+        calls, codes = [], []
+
+        def slow(engine, symbols):
+            calls.append(1)
+            time.sleep(0.3)
+            return {}
+
+        def request():
+            codes.append(app.test_client().get("/api/market-breadth").status_code)
+
+        target = "backend.web.runtime_handlers."
+        with mock.patch(target + "market_breadth", return_value={}), \
+                mock.patch(target + "breadth_advance_decline", slow):
+            threads = [threading.Thread(target=request) for _ in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(codes, [200] * 4)
+        self.assertEqual(len(calls), 1)
 
 
 if __name__ == "__main__":

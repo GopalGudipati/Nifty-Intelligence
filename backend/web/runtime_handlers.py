@@ -4184,6 +4184,7 @@ def register_runtime_handlers(app, ctx):
         return jsonify(payload)
 
     _breadth_cache = {}
+    _breadth_lock = threading.Lock()  # one calculation at a time; others wait for it
 
     @app.get('/api/sector-rotation')
     def api_sector_rotation():
@@ -4200,17 +4201,18 @@ def register_runtime_handlers(app, ctx):
         market_filter = request.args.get('market', 'ALL').upper()
         if market_filter not in {'ALL', 'US', 'IN'}:
             return (jsonify(error='market must be ALL, US or IN'), 400)
-        hit = _breadth_cache.get(market_filter)
-        if hit and hit[0] > time.time():
-            return jsonify(hit[1])
-        quotes = ctx.market.list_all(market=market_filter)
-        symbols = [q['symbol'] for q in quotes]
-        by_sector = {}
-        for sector in sorted({q['sector'] for q in quotes}):
-            by_sector[sector] = market_breadth(ctx.market, [q['symbol'] for q in quotes if q['sector'] == sector])
-        payload = {'market': market_filter, **market_breadth(ctx.market, symbols), 'advance_decline': breadth_advance_decline(ctx.market, symbols), 'by_sector': by_sector}
-        _breadth_cache[market_filter] = (time.time() + 300, payload)
-        return jsonify(payload)
+        with _breadth_lock:
+            hit = _breadth_cache.get(market_filter)
+            if hit and hit[0] > time.time():
+                return jsonify(hit[1])
+            quotes = ctx.market.list_all(market=market_filter)
+            symbols = [q['symbol'] for q in quotes]
+            by_sector = {}
+            for sector in sorted({q['sector'] for q in quotes}):
+                by_sector[sector] = market_breadth(ctx.market, [q['symbol'] for q in quotes if q['sector'] == sector])
+            payload = {'market': market_filter, **market_breadth(ctx.market, symbols), 'advance_decline': breadth_advance_decline(ctx.market, symbols), 'by_sector': by_sector}
+            _breadth_cache[market_filter] = (time.time() + 300, payload)
+            return jsonify(payload)
 
     _index_cache = {'at': 0.0, 'data': []}
 
