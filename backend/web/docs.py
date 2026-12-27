@@ -3,7 +3,7 @@
 The inventory remains the single source for the self-hosted docs endpoints.
 """
 
-from flask import Blueprint, jsonify, render_template
+from flask import Blueprint, jsonify
 
 docs_bp = Blueprint("docs", __name__)
 
@@ -244,9 +244,3 @@ ENDPOINTS = [
 def api_docs_json():
     return jsonify([{"group": g, "method": m, "path": p, "description": d}
                     for g, m, p, d in ENDPOINTS])
-
-
-@docs_bp.get("/api-docs")
-def api_docs_page():
-    return render_template("api_docs.html")
-

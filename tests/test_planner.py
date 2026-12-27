@@ -31,7 +31,6 @@ class TestPlanner(unittest.TestCase):
         g = c.get("/api/planner/goal?target=100000&years=10&annual_return_pct=12").get_json()
         self.assertGreater(g["required_monthly"], 0)
         self.assertEqual(c.get("/api/planner/sip?monthly=-1").status_code, 400)
-        self.assertEqual(c.get("/planner").status_code, 200)
 
 
     def test_step_up_and_inflation(self):

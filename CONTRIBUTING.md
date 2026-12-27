@@ -81,7 +81,7 @@ Use the PR template. The minimum bar:
   commands you ran.
 - Additive schema only; no destructive migrations.
 - Docs touched when behaviour or configuration changes (`README.md`,
-  `templates/learn.html`, `docs/`).
+  `frontend/src/pages/Learn.tsx`, `docs/`).
 - Review from @GOPAL715 before merge; CI `tests` workflow must be green.
 
 Draft PRs are welcome for early feedback — mark them draft until the checklist

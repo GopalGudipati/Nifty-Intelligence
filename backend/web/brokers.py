@@ -154,7 +154,7 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                 or not 0 <= time.time() - saved["created"] <= 600):
             return jsonify(error="invalid or expired OAuth state; reconnect in Settings"), 400
         if request.args.get("error") or not request.args.get("code"):
-            return redirect(url_for("account.settings_page", upstox="cancelled"))
+            return redirect("/settings?upstox=cancelled")
         client_id, client_secret, _ = _oauth_config()
         try:
             token = exchange_upstox_code(request.args["code"], client_id, client_secret,
@@ -164,8 +164,8 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                                    encrypt_secret(token["access_token"], current_app.secret_key),
                                    extra={"expires_at": upstox_token_expiry()})
         except BrokerError:
-            return redirect(url_for("account.settings_page", upstox="failed"))
-        return redirect(url_for("account.settings_page", upstox="connected"))
+            return redirect("/settings?upstox=failed")
+        return redirect("/settings?upstox=connected")
 
     @bp.get("/api/brokers/upstox/status")
     def api_upstox_status():

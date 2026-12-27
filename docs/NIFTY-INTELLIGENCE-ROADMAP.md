@@ -45,6 +45,6 @@ Follow the phases **in order**, one issue per branch and one focused PR per issu
    python -m unittest tests.test_<module>
    python scripts/smoke.py
    ```
-   Also run `ruff check .` and `node --check` on any modified `static/js/*.js` files.
+   Also run `ruff check .`, and `npm run build` in `frontend/` after UI changes.
 4. **Open a Draft PR** referencing `Closes #<issue_number>` and paste the exact test commands and results.
 5. **Request review** from `@GOPAL715`.

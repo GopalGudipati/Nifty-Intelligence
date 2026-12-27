@@ -14,10 +14,10 @@ class TestApp(unittest.TestCase):
         app.config["TESTING"] = True
         self.client = app.test_client()
 
-    def test_pages_load(self):
-        for path in ("/", "/portfolio", "/predictions", "/learn", "/stock/AAPL"):
-            self.assertEqual(self.client.get(path).status_code, 200, path)
-        self.assertEqual(self.client.get("/stock/NOPE").status_code, 404)
+    def test_flask_serves_json_only(self):
+        self.assertTrue(self.client.get("/").is_json)
+        for path in ("/portfolio", "/learn", "/stock/AAPL", "/static/js/app.js"):
+            self.assertEqual(self.client.get(path).status_code, 404, path)
 
     def test_health_and_stocks_api(self):
         data = self.client.get("/api/health").get_json()
@@ -159,7 +159,6 @@ class TestApp(unittest.TestCase):
         vals = [l["relative_change_pct"] for l in leaders]
         self.assertEqual(vals, sorted(vals, reverse=True))
         self.assertEqual(self.client.get("/api/digest?horizon=3").status_code, 400)
-        self.assertEqual(self.client.get("/digest").status_code, 200)
 
     def test_portfolio_pnl_and_averaging(self):
         self.client.post("/api/portfolio", json={"symbol": "AAPL", "qty": 10, "buy_price": 100})

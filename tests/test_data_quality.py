@@ -41,16 +41,6 @@ class TestDataQuality(unittest.TestCase):
         self.assertTrue(aapl["fundamentals_cached"])
         self.assertTrue(aapl["earnings_cached"])
         self.assertEqual(data["summary"]["with_fundamentals"], 1)
-        self.assertEqual(client.get("/data-quality").status_code, 200)
-
-
-    def test_stock_page_has_stale_banner(self):
-        body = self.client.get("/stock/AAPL").get_data(as_text=True)
-        self.assertIn('id="staleBanner"', body)
-        js = self.client.get("/static/js/app.js").get_data(as_text=True)
-        self.assertIn("stale", js)  # market rows show a stale chip when >24h
-        quality_js = self.client.get("/static/js/data_quality.js").get_data(as_text=True)
-        self.assertIn("quality-warning", quality_js)
 
 
 if __name__ == "__main__":

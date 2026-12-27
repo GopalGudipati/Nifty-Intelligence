@@ -68,15 +68,15 @@ class AuthApiTests(unittest.TestCase):
             self.assertEqual(res.status_code, 400)
             self.assertTrue(res.get_json()["error"])
 
-    def test_lockout_is_shared_with_the_form_login(self):
+    def test_repeated_failures_lock_the_account(self):
         self.post("/api/auth/register", CREDS)
         for _ in range(20):
             res = self.post("/api/auth/login", {**CREDS, "password": "wrong-one"})
             if res.status_code == 429:
                 break
         self.assertEqual(res.status_code, 429)
-        form = self.client.post("/login", data={**CREDS, "csrf_token": self.session()["csrf_token"]})
-        self.assertEqual(form.status_code, 429)
+        # Locked now: even the correct password is refused.
+        self.assertEqual(self.post("/api/auth/login", CREDS).status_code, 429)
 
     def test_mfa_is_enforced(self):
         self.post("/api/auth/register", CREDS)

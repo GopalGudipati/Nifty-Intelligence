@@ -42,14 +42,14 @@
 | Financial logic & regime engine (`nifty_logic.py`) | **working** | `nifty_logic.py` | `tests/test_nifty_logic.py` | #174 (Closed · PR #181) |
 | Intraday prediction workflow & immutable snapshots | **working** | `nifty_workflow.py`, `db.py` | `tests/test_nifty_workflow.py` | #175 (Closed · PR #182) |
 | Live monitoring events & MFE/MAE outcome evaluation | **working** | `nifty_evaluation.py`, `db.py` | `tests/test_nifty_evaluation.py` | #176 (Closed · PR #183) |
-| NIFTY Dashboard UI (6 sections) | **working** | `templates/nifty.html`, `static/js/nifty_dashboard.js` | `tests/test_nifty_dashboard.py` | #177 (Closed · PR #184) |
+| NIFTY Dashboard UI (6 sections) | **working** | `frontend/src/pages/Nifty.tsx` | `tests/test_playwright_smoke.py` | #177 (Closed · PR #184) |
 | Historical validation (A/B gate script) | **working** | `scripts/ab_nifty_intraday.py` | `scripts/ab_nifty_intraday.py` | #178 (Closed · PR #185) |
 | 20-day live paper audit (real market sessions) | **incomplete** | `nifty_evaluation.py`, `nifty_workflow.py` | Requires 20 live sessions | #179 (Open) |
 | Indian options chain & fundamentals integration | **working** | `fundamentals.py`, `app.py` | `tests/test_options.py`, `tests/test_fundamentals.py` | — |
 | BYOK broker adapters (Zerodha, Upstox, Dhan, Alpaca) | **working** | `brokerdata.py`, `app.py` | `tests/test_brokerdata.py` | — |
 | BANKNIFTY dedicated intraday pipeline | **missing** | — (only NIFTY modules exist) | — | Future issue (if prioritized) |
 | Data provenance & freshness badges across all views | **incomplete** | `market.py`, `realdata.py`, `app.py` | `tests/test_realdata.py`, `tests/test_market_status.py` | #189 (Open) |
-| Upgraded chart workspace with Indian market context | **incomplete** | `templates/`, `static/js/` | `tests/test_compare.py` | #190, #191 (Open) |
+| Upgraded chart workspace with Indian market context | **incomplete** | `frontend/src/pages/` | `tests/test_compare.py` | #190, #191 (Open) |
 | Unified indicators, strategies, and backtesting | **incomplete** | `backtest.py`, `app.py` | `tests/test_backtest.py` | #192 (Open) |
 | Multi-condition alerts & watchlist scanning | **incomplete** | `app.py`, `db.py` | `tests/test_alerts.py`, `tests/test_formula_alerts.py`, `tests/test_strategy_alerts.py` | #193 (Open) |
 | Workspace isolation & production readiness | **incomplete** | `db.py`, `app.py`, `auth.py` | `tests/test_workspace_data_model.py`, `tests/test_auth.py` | #194 (Open) |

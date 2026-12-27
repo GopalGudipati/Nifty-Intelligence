@@ -57,12 +57,6 @@ class TestIndexOptions(unittest.TestCase):
         self.assertEqual(
             self.client.get("/api/indices/SPX/options/chain").status_code, 502)
 
-    def test_index_options_page(self):
-        res = self.client.get("/indices/options")
-        self.assertEqual(res.status_code, 200)
-        self.assertIn("Index options", res.get_data(as_text=True))
-
-
 class TestOptions(unittest.TestCase):
     def setUp(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)

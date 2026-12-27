@@ -258,10 +258,6 @@ class TestAccuracyApi(unittest.TestCase):
         data = self.client.get("/api/prediction-accuracy/maturing?days=365").get_json()
         self.assertGreaterEqual(data["total_pending"], 1)
 
-    def test_accuracy_page_loads(self):
-        self.assertEqual(self.client.get("/accuracy").status_code, 200)
-
-
 class PortfolioRiskTests(unittest.TestCase):
     def test_empty_portfolio_graceful(self):
         tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)

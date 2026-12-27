@@ -8,7 +8,6 @@ from flask import (
     Blueprint,
     current_app,
     jsonify,
-    render_template,
     request,
     send_from_directory,
     session,
@@ -76,10 +75,6 @@ def create_account_blueprint(*, store, backup_writer, restore_backup,
     def api_audit_chain_verify():
         ok, bad_id = store.verify_audit_chain()
         return jsonify(ok=ok, first_bad_id=bad_id)
-
-    @bp.get("/account")
-    def account_page():
-        return render_template("account.html")
 
     @bp.get("/api/account/api-keys")
     def api_keys_list():
@@ -159,10 +154,6 @@ def create_account_blueprint(*, store, backup_writer, restore_backup,
             flush_pending(uid)
         audit("settings_changed", ",".join(sorted(data)))
         return jsonify(store.settings(uid))
-
-    @bp.get("/settings")
-    def settings_page():
-        return render_template("settings.html")
 
     @bp.post("/api/account/password")
     def api_password_change():
@@ -352,4 +343,3 @@ def create_account_blueprint(*, store, backup_writer, restore_backup,
         return jsonify(restored=stored.name, safety_backup=safety.name)
 
     return bp
-

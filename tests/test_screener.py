@@ -508,12 +508,5 @@ class TestScreenerApi(unittest.TestCase):
         self.assertEqual(client.get(
             "/api/screener?dsl=pe_ratio >>").status_code, 400)
 
-    def test_screener_page_loads(self):
-        self.assertEqual(self.client.get("/screener").status_code, 200)
-        js = self.client.get("/static/js/screener.js").get_data(as_text=True)
-        self.assertIn("location.search", js)   # deep-link init
-        self.assertIn("replaceState", js)      # URL syncs with form state
-
-
 if __name__ == "__main__":
     unittest.main()
