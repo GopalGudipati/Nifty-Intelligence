@@ -19,6 +19,7 @@ import io
 import math
 import re
 
+from backend.perf import evict_oldest
 from backend.prediction import HORIZONS, predict_symbol, widening_factor
 
 
@@ -336,7 +337,7 @@ def _memo_get(key):
 
 def _memo_put(key, value):
     if len(_COMPUTE_MEMO) >= _COMPUTE_MEMO_MAX:
-        _COMPUTE_MEMO.pop(next(iter(_COMPUTE_MEMO)))
+        evict_oldest(_COMPUTE_MEMO)
     _COMPUTE_MEMO[key] = copy.deepcopy(value)
 
 

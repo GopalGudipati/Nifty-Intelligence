@@ -87,7 +87,14 @@ python -m venv .venv
 .venv\Scripts\activate          # Windows: .venv\Scripts\activate
 # source .venv/bin/activate     # macOS/Linux
 pip install -r requirements.txt
-python app.py                  # http://127.0.0.1:5000
+python app.py                  # API on http://127.0.0.1:5000
+# The first start downloads prices before answering, which takes several minutes.
+# For an instant start with made-up prices, set STOCK_MARKET_MODE=simulated first.
+
+# In a second terminal (Node.js 22 or later)
+cd frontend
+npm install
+npm run dev                    # UI on http://localhost:5173
 ```
 
 Fully offline:
@@ -354,8 +361,8 @@ backend/          Canonical Flask app, domain services, persistence, providers,
 app.py            Stable WSGI/development entry point (app:app, python app.py)
 *.py              Thin compatibility shims for existing root-level imports
 web/              Compatibility shims for the former web.* route imports
-frontend/         React + TypeScript + Vite client
-static/, templates/ Existing Flask-served pages and static assets during migration
+frontend/         React + TypeScript + Tailwind + shadcn/ui client
+static/, templates/ Previous Flask-served pages, kept until retired
 tests/            Python contract, API, and offline behavior tests
 scripts/          Smoke checks, backup, A/B experiments, and benchmarks
 Dockerfile        Production image still serves app:app
@@ -370,12 +377,10 @@ MarketEngine`) and new route code should live in `backend/web/`. The root
 `web/` package exists only for compatibility.
 
 
-The React workspace runs separately from Flask during development and proxies
-`/api/*` to the existing backend. See [frontend/README.md](frontend/README.md)
-and [docs/FRONTEND-ARCHITECTURE.md](docs/FRONTEND-ARCHITECTURE.md) for the
-current boundaries and migration order. The React dashboard is an incremental
-surface; Flask routes, templates, and production serving remain authoritative
-until feature migration is complete.
+The React app is the main UI and covers every page. It runs separately from
+Flask and forwards `/api/*` to it. See [frontend/README.md](frontend/README.md)
+and [docs/FRONTEND-ARCHITECTURE.md](docs/FRONTEND-ARCHITECTURE.md). The previous
+Flask-served pages remain available on port 5000 until they are retired.
 
 ## Contributing
 

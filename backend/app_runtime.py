@@ -157,6 +157,9 @@ def create_app(db_path=None, market=None, start_live=True,
     app.secret_key = secret or development_secret
     app.config.update(
         PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+        # Only send the cookie when it changes. Re-sending it on every response
+        # lets a request in flight during logout restore the old session.
+        SESSION_REFRESH_EACH_REQUEST=False,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=https_enabled,

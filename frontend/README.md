@@ -1,61 +1,49 @@
-# NIFTY Intelligence - React Frontend
+# Frontend
 
-This is the separate React + TypeScript + Vite workspace. The existing Flask
-application continues to serve the current production pages and API; this
-frontend is an incremental migration surface and does not replace those pages
-yet.
+React 19, TypeScript, Vite, Tailwind CSS 4 and shadcn/ui. It talks to the Flask
+backend only through JSON endpoints.
 
-## Prerequisites
+## Run
 
-Install **Node.js LTS** (includes `npm`):
+```bash
+# Terminal 1, repository root
+python app.py
 
-```powershell
-winget install OpenJS.NodeJS.LTS
+# Terminal 2
+cd frontend
+npm install
+npm run dev        # http://localhost:5173
 ```
 
-Restart PowerShell after installing.
+Vite forwards `/api`, `/oauth` and `/share` to `http://127.0.0.1:5000`. Set
+`VITE_BACKEND_URL` to use another address. With live data the
+backend downloads prices before it answers, so the first start takes several
+minutes; set `STOCK_MARKET_MODE=simulated` for an instant start. `npm run build` type-checks and
+writes the production build to `dist/`.
 
-## Run locally
+## Structure
 
-1. Start the Flask backend in one terminal:
-   ```powershell
-   $env:STOCK_MARKET_MODE="simulated"
-   .\.venv\Scripts\python.exe app.py
-   ```
-2. Start the Vite dev server in a second terminal:
-   ```powershell
-   cd frontend
-   npm install
-   npm run dev
-   ```
-3. Open **http://localhost:5173**. Vite proxies same-origin `/api/*` requests
-   to Flask on `http://127.0.0.1:5000`.
+```text
+src/
+  styles/globals.css     All design tokens (colours, radius, fonts) and base styles
+  components/ui/         shadcn/ui components
+  components/shared/     Page, table, form and loading building blocks
+  components/charts/     Price chart and backtest views
+  components/layout/     Sidebar, header, live updates, shortcuts
+  lib/api.ts             The only module that calls Flask (session, CSRF, caching)
+  lib/charts/            Canvas drawing and indicator maths, no React
+  pages/                 One file or folder per route
+```
 
-## Scripts
+- Change the look in `styles/globals.css`; components use tokens, not fixed colours.
+- Add shadcn components with `npx shadcn@latest add <name>`.
+- Read data with `useApi(path)`; after a change call `refresh(pathPrefix)`.
 
-- `npm run dev` - Start Vite dev server
-- `npm run typecheck` - Run `tsc --noEmit`
-- `npm run build` - Type-check and build to `frontend/dist/`
+## Notes
 
-## Code boundaries
-
-- `src/lib/api.ts` owns typed HTTP calls to Flask. Components should not call
-  endpoints directly.
-- `src/components/ui/` contains reusable source-owned UI primitives.
-- `src/styles.css` owns the shared semantic theme tokens and responsive styles.
-- `src/components/` contains feature-level UI such as the chart.
-- `src/App.tsx` composes the page and its local state.
-
-The current chart uses visibly labelled sample candles. A healthy Flask
-`/api/health` response confirms the API is reachable; it does not confirm that
-market quotes are live or fresh. The endpoint's `real_symbols` and
-`simulated_symbols` counts are displayed separately from quote freshness.
-
-## Flask backend
-
-Flask remains at the repository root for compatibility with tests, scripts,
-Docker (`app:app`), and current server-rendered routes. Local Flask development
-uses `python app.py` from the repository root. Moving the Python modules into a
-`backend/` package is a later migration step and must preserve these entrypoints
-until all deployment and import paths are migrated.
-
+- For Upstox and external login, register the callback on the address people
+  open, for example `http://localhost:5173/api/brokers/upstox/callback`.
+- Offline support and push notifications work in the production build only.
+- Behind the nginx container Flask sees one client address, so its per-client
+  rate limit is shared by everyone. Raise `STOCK_RATE_LIMIT_PER_MIN` for a
+  multi-user installation.

@@ -70,6 +70,19 @@ services:
       timeout: 5s
       retries: 12
 
+  # React UI. Serves the built app and forwards /api to Flask.
+  frontend:
+    build: ./frontend
+    image: stock-market-frontend:latest
+    ports:
+      - "8080:8080"
+    environment:
+      BACKEND_URL: "http://stock-tracker:5000"
+    depends_on:
+      stock-tracker:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   stock-data:
   postgres-data:

@@ -9,6 +9,10 @@ docs_bp = Blueprint("docs", __name__)
 
 
 ENDPOINTS = [
+    ("Account", "GET", "/api/auth/session", "Current session, CSRF token and external login providers (public)"),
+    ("Account", "POST", "/api/auth/login", "JSON login: username, password, optional totp (public)"),
+    ("Account", "POST", "/api/auth/register", "JSON registration: username, password (public)"),
+    ("Account", "POST", "/api/auth/logout", "End the current browser session (public)"),
     ("Market", "GET", "/api/health", "Mode, real/simulated/cached symbol counts"),
     ("Notifications", "GET", "/api/webhooks/deliveries?limit=", "Outbound webhook delivery log (status, attempts, errors)"),
     ("Notifications", "POST", "/api/webhooks/deliveries/<int:delivery_id>/replay", "Replay a failed/dead-letter webhook delivery"),

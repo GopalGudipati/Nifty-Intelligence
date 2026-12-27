@@ -27,6 +27,8 @@ import copy
 import math
 from datetime import datetime
 
+from backend.perf import evict_oldest
+
 
 def _pstdev(vals):
     """Population stdev via float math.fsum. statistics.pstdev uses exact
@@ -280,7 +282,7 @@ def monte_carlo_fan(closes, days=90, paths=200, seed=1234):
         out.append({"day": d, "p10": pct(0.10), "p25": pct(0.25),
                     "p50": pct(0.50), "p75": pct(0.75), "p90": pct(0.90)})
     if len(_MC_CACHE) >= 1024:
-        _MC_CACHE.pop(next(iter(_MC_CACHE)))
+        evict_oldest(_MC_CACHE)
     _MC_CACHE[_key] = copy.deepcopy(out)
     return out
 
@@ -308,7 +310,7 @@ def predict_symbol(symbol, closes, current_price=None, quote=None):
     else:
         payload = _predict_symbol_uncached(symbol, closes, None, None)
         if len(_PREDICT_CACHE) >= _PREDICT_CACHE_MAX:
-            _PREDICT_CACHE.pop(next(iter(_PREDICT_CACHE)))
+            evict_oldest(_PREDICT_CACHE)
         _PREDICT_CACHE[key] = copy.deepcopy(payload)
     if quote:
         payload.update({
