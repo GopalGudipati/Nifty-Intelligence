@@ -25,11 +25,8 @@ from flask import (
     Response,
     g,
     jsonify,
-    redirect,
-    render_template,
     request,
     session,
-    url_for,
 )
 
 import backend.prediction as _prediction_mod
@@ -451,10 +448,8 @@ def register_runtime_handlers(app, ctx):
 
     @app.before_request
     def rate_limit_request():
-        if request.path.startswith('/static/') or request.path in {'/sw.js', '/offline'}:
-            return
         limiters = app.config['RATE_LIMITERS']
-        limiter = limiters['auth'] if request.path in {'/login', '/register', '/api/auth/login', '/api/auth/register'} else limiters['default']
+        limiter = limiters['auth'] if request.path in {'/api/auth/login', '/api/auth/register'} else limiters['default']
         key = f"{request.remote_addr or '?'}|{request.endpoint or request.path}"
         retry = limiter.retry_in(key)
         if not retry:
@@ -499,16 +494,14 @@ def register_runtime_handlers(app, ctx):
         if not ctx.auth_required:
             return
         path = request.path
-        if path in {'/login', '/register', '/logout', '/api/health', '/api/oauth/providers', '/api/billing/webhook', '/offline', '/sw.js'} or path.startswith(('/static/', '/oauth/', '/api/auth/')):
+        if path in {'/', '/api/health', '/api/oauth/providers', '/api/billing/webhook'} or path.startswith(('/oauth/', '/api/auth/')):
             return
         if 'user_id' in session and (not getattr(g, 'user_id', None)):
             user = ctx.store.get_user(session['user_id'])
             if user is None or session.get('sv') != user['session_version']:
                 session.clear()
         if 'user_id' not in session and (not getattr(g, 'user_id', None)):
-            if path.startswith('/api/'):
-                return (jsonify(error='Login required'), 401)
-            return redirect(url_for('login_page', next=path))
+            return (jsonify(error='Login required'), 401)
 
     @app.before_request
     def resolve_workspace_boundary():
@@ -560,14 +553,6 @@ def register_runtime_handlers(app, ctx):
             submitted = (request.get_json(silent=True) or {}).get('csrf_token')
         if not verify_csrf(session.get('csrf_token'), submitted):
             return (jsonify(error='CSRF token missing or invalid', code='csrf_failed'), 403)
-
-    @app.context_processor
-    def csrf_context():
-        token = session.get('csrf_token')
-        if not token:
-            token = new_csrf_token()
-            session['csrf_token'] = token
-        return {'csrf_token': lambda: token}
 
     @app.after_request
     def security_headers(resp):
@@ -1694,50 +1679,8 @@ def register_runtime_handlers(app, ctx):
 
     @app.get('/')
     def index():
-        return render_template('index.html')
-
-    @app.get('/stock/<symbol>')
-    def stock_page(symbol):
-        quote = ctx.market.get(symbol)
-        if quote is None:
-            return ('Unknown symbol', 404)
-        return render_template('stock.html', quote=quote)
-
-    @app.get('/portfolio')
-    def portfolio_page():
-        return render_template('portfolio.html')
-
-    @app.get('/predictions')
-    def predictions_page():
-        return render_template('predictions.html')
-
-    @app.get('/alerts')
-    def alerts_page():
-        return render_template('alerts.html')
-
-    @app.get('/notifications')
-    def notifications_page():
-        return render_template('notifications.html')
-
-    @app.get('/screener')
-    def screener_page():
-        return render_template('screener.html')
-
-    @app.get('/accuracy')
-    def accuracy_page():
-        return render_template('accuracy.html')
-
-    @app.get('/digest')
-    def digest_page():
-        return render_template('digest.html')
-
-    @app.get('/learn')
-    def learn_page():
-        return render_template('learn.html')
-
-    @app.get('/data-quality')
-    def data_quality_page():
-        return render_template('data_quality.html')
+        return jsonify(service='stock-tracker-api', docs='/api/docs.json',
+                       ui='The web UI is the React app in frontend/')
 
     def _safe_next(target):
         if target and target.startswith('/') and (not target.startswith('//')):
@@ -1752,10 +1695,6 @@ def register_runtime_handlers(app, ctx):
         session['sv'] = full['session_version'] if full else user.get('session_version', 1)
         session.permanent = True
 
-    @app.get('/login')
-    def login_page():
-        return render_template('login.html', error=None, username='', mfa_required=False, oauth_providers=sorted(ctx._oidc_clients), next=request.args.get('next', '/'))
-
     login_throttle = LoginThrottle()
 
     app.config['LOGIN_THROTTLE'] = login_throttle
@@ -1763,8 +1702,7 @@ def register_runtime_handlers(app, ctx):
     def _authenticate(username, password, code):
         """Check credentials and start a session.
 
-        Shared by the HTML form and the JSON API so both get the same lockout,
-        MFA and audit behaviour. Returns (error, mfa_required, http_status);
+        Applies the lockout, MFA and audit rules. Returns (error, mfa_required, http_status);
         a 200 status means the session has been started.
         """
         throttle_key = (request.remote_addr or '?', username.lower())
@@ -1806,38 +1744,10 @@ def register_runtime_handlers(app, ctx):
         audit('register', username)
         return None
 
-    @app.post('/login')
-    def login_submit():
-        username = (request.form.get('username') or '').strip()
-        nxt = _safe_next(request.form.get('next') or request.args.get('next'))
-        error, mfa_required, status = _authenticate(
-            username, request.form.get('password') or '',
-            (request.form.get('totp') or '').strip())
-        if status != 200:
-            return (render_template('login.html', error=error, username=username, mfa_required=mfa_required, next=nxt), status)
-        return redirect(nxt)
-
-    @app.get('/register')
-    def register_page():
-        return render_template('register.html', error=None)
-
-    @app.post('/register')
-    def register_submit():
-        error = _create_account((request.form.get('username') or '').strip(),
-                                request.form.get('password') or '')
-        if error:
-            return (render_template('register.html', error=error), 400)
-        return redirect('/')
-
     def _end_session():
         audit('logout')
         _stop_upstox_stream(current_user_id())
         session.clear()
-
-    @app.get('/logout')
-    def logout():
-        _end_session()
-        return redirect(url_for('login_page'))
 
     def _session_payload():
         """Session state for the React client, including its CSRF token."""
@@ -2782,22 +2692,6 @@ def register_runtime_handlers(app, ctx):
                 rows.append({**p, 'name': q['name'] if q else '', 'country': q['country'] if q else '', 'currency': q['currency'] if q else ''})
         rows.sort(key=lambda r: r['days_to_ex'])
         return jsonify(days=days, upcoming=rows)
-
-    @app.get('/dividends')
-    def dividends_page():
-        return render_template('dividends.html')
-
-    @app.get('/earnings-calendar')
-    def earnings_calendar_page():
-        return render_template('earnings_calendar.html')
-
-    @app.get('/indices/options')
-    def index_options_page():
-        return render_template('index_options.html', selected=request.args.get('name', 'NIFTY').upper())
-
-    @app.get('/layouts')
-    def layouts_page():
-        return render_template('layouts.html')
 
     _warm_state = {'running': False, 'done': 0, 'total': 0, 'started_at': None, 'finished_at': None, 'market': 'ALL'}
 
@@ -3930,9 +3824,7 @@ def register_runtime_handlers(app, ctx):
             return (jsonify(error='Share link not found'), 404)
         if rec['revoked'] or rec['expires_at'] < datetime.now().isoformat(timespec='seconds'):
             return (jsonify(error='Share link expired or revoked'), 410)
-        if 'application/json' in (request.headers.get('Accept') or ''):
-            return jsonify(kind=rec['kind'], payload=rec['payload'], expires_at=rec['expires_at'])
-        return render_template('share.html', kind=rec['kind'], payload=rec['payload'], expires_at=rec['expires_at'])
+        return jsonify(kind=rec['kind'], payload=rec['payload'], expires_at=rec['expires_at'])
 
     def api_share_revoke(token_id):
         ok = ctx.store.revoke_share_link(token_id, current_user_id())
@@ -4291,11 +4183,8 @@ def register_runtime_handlers(app, ctx):
         _corr_cache[key] = (time.time() + 300, payload)
         return jsonify(payload)
 
-    @app.get('/correlations')
-    def correlations_page():
-        return render_template('correlations.html')
-
     _breadth_cache = {}
+    _breadth_lock = threading.Lock()  # one calculation at a time; others wait for it
 
     @app.get('/api/sector-rotation')
     def api_sector_rotation():
@@ -4312,17 +4201,18 @@ def register_runtime_handlers(app, ctx):
         market_filter = request.args.get('market', 'ALL').upper()
         if market_filter not in {'ALL', 'US', 'IN'}:
             return (jsonify(error='market must be ALL, US or IN'), 400)
-        hit = _breadth_cache.get(market_filter)
-        if hit and hit[0] > time.time():
-            return jsonify(hit[1])
-        quotes = ctx.market.list_all(market=market_filter)
-        symbols = [q['symbol'] for q in quotes]
-        by_sector = {}
-        for sector in sorted({q['sector'] for q in quotes}):
-            by_sector[sector] = market_breadth(ctx.market, [q['symbol'] for q in quotes if q['sector'] == sector])
-        payload = {'market': market_filter, **market_breadth(ctx.market, symbols), 'advance_decline': breadth_advance_decline(ctx.market, symbols), 'by_sector': by_sector}
-        _breadth_cache[market_filter] = (time.time() + 300, payload)
-        return jsonify(payload)
+        with _breadth_lock:
+            hit = _breadth_cache.get(market_filter)
+            if hit and hit[0] > time.time():
+                return jsonify(hit[1])
+            quotes = ctx.market.list_all(market=market_filter)
+            symbols = [q['symbol'] for q in quotes]
+            by_sector = {}
+            for sector in sorted({q['sector'] for q in quotes}):
+                by_sector[sector] = market_breadth(ctx.market, [q['symbol'] for q in quotes if q['sector'] == sector])
+            payload = {'market': market_filter, **market_breadth(ctx.market, symbols), 'advance_decline': breadth_advance_decline(ctx.market, symbols), 'by_sector': by_sector}
+            _breadth_cache[market_filter] = (time.time() + 300, payload)
+            return jsonify(payload)
 
     _index_cache = {'at': 0.0, 'data': []}
 
@@ -4404,10 +4294,6 @@ def register_runtime_handlers(app, ctx):
         payload = {'market': market_filter, **momentum_leaderboard(ctx.market, symbols)}
         _leader_cache[market_filter] = (time.time() + 300, payload)
         return jsonify(payload)
-
-    @app.get('/leaderboards')
-    def leaderboards_page():
-        return render_template('leaderboards.html')
 
     _peer_cache = {}
 
@@ -4526,21 +4412,6 @@ def register_runtime_handlers(app, ctx):
         annual, years, initial = parsed
         return jsonify(required_sip(target, annual, years, initial, step_up_pct=step_up, inflation_pct=inflation))
 
-    @app.get('/planner')
-    def planner_page():
-        return render_template('planner.html')
-
-    @app.get('/offline')
-    def offline_page():
-        return render_template('offline.html')
-
-    @app.get('/sw.js')
-    def service_worker():
-        from flask import send_from_directory
-        resp = send_from_directory(app.static_folder, 'sw.js', mimetype='application/javascript')
-        resp.headers['Service-Worker-Allowed'] = '/'
-        return resp
-
     def api_earnings_upcoming():
         try:
             days = int(request.args.get('days', 30))
@@ -4579,10 +4450,6 @@ def register_runtime_handlers(app, ctx):
         if range_name not in RANGES or range_name == '1D':
             return (jsonify(error=f"range must be one of {[r for r in RANGES if r != '1D']}"), 400)
         return jsonify(**compare_series(ctx.market, symbols, range_name))
-
-    @app.get('/compare')
-    def compare_page():
-        return render_template('compare.html')
 
     def _perform_restore(src, display_name):
         """Integrity-check, safety-snapshot, copy over, reload caches.

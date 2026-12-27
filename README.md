@@ -133,7 +133,7 @@ server snapshot is rejected and recorded as a conflict.
 | `UPSTOX_CLIENT_ID` / `UPSTOX_CLIENT_SECRET` / `UPSTOX_REDIRECT_URI` | unset | Upstox OAuth (server-side only) |
 | `STOCK_OIDC_PROVIDERS` | unset | Comma-separated external OIDC login providers (e.g. `friends`); set `STOCK_OIDC_<NAME>_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET`, optional `_REDIRECT_URI` / `_DISCOVERY_URL` / `_SCOPES` |
 | `STOCK_OAUTH_AUTO_REGISTER` | `1` | Create a local account on first external OIDC login (`0` requires an existing linked account) |
-| `STOCK_BASE_URL` | `http://127.0.0.1:5000` | Base URL used to build default OAuth redirect URIs |
+| `STOCK_BASE_URL` | `http://127.0.0.1:5000` | Address people open the web UI on, used to build default OAuth redirect URIs (for example `http://localhost:5173` in development) |
 | `STRIPE_SECRET_KEY` / `STRIPE_PRICE_PRO` / `STRIPE_WEBHOOK_SECRET` | unset | Live Stripe Checkout + Billing Portal and HMAC-verified, replay-guarded webhooks; unset keeps offline sandbox checkout |
 | `STOCK_FEED_WS_URL` / `STOCK_FEED_SYMBOLS` / `STOCK_FEED_STALE_S` | unset / `30` | Optional WebSocket real-time feed with exponential-backoff reconnect and stale-feed status via `/api/feed/status` |
 
@@ -245,11 +245,10 @@ When `STOCK_HTTPS=1`, startup rejects a missing, blank, or development-default
 `STOCK_SECRET_KEY`. Plain HTTP mode is for development and does not enforce
 this check.
 
-All pages send a strict `Content-Security-Policy` (`default-src 'self'`,
-`script-src 'self'`, `style-src 'self'`, `object-src 'none'`, `frame-ancestors
-'none'`) with no `unsafe-inline` or `unsafe-eval`. Frontend scripts therefore
-live in `static/js/` and templates avoid inline script/style attributes; the
-Playwright smoke suite fails on any CSP violation.
+Flask responses send a strict `Content-Security-Policy` with no `unsafe-inline`
+or `unsafe-eval`. The frontend container sends its own policy
+(`frontend/docker/nginx.conf.template`), which allows only same-origin scripts;
+inline styles are allowed because the UI components need them.
 
 ## Broker data (BYOK, read-only)
 
@@ -314,8 +313,9 @@ python scripts/smoke.py
 
 CI also runs `ruff check .` (`.ruff.toml`), `mypy` (`mypy.ini`: typed foundation
 modules require full annotations; legacy modules are grandfathered for
-incremental migration), `node --check` on every `static/js/*.js`, and the fast
-suite under `coverage` with a minimum threshold.
+incremental migration), and the fast suite under `coverage` with a minimum
+threshold. The frontend is type-checked and built, then the Playwright suite
+runs against that build.
 The `postgres-parity` CI job starts a disposable Postgres 16 service, installs
 the optional `psycopg` driver, and runs `tests.test_db_backend` with
 `STOCK_TEST_DATABASE_URL`; SQLite remains the default local backend.
@@ -362,7 +362,6 @@ app.py            Stable WSGI/development entry point (app:app, python app.py)
 *.py              Thin compatibility shims for existing root-level imports
 web/              Compatibility shims for the former web.* route imports
 frontend/         React + TypeScript + Tailwind + shadcn/ui client
-static/, templates/ Previous Flask-served pages, kept until retired
 tests/            Python contract, API, and offline behavior tests
 scripts/          Smoke checks, backup, A/B experiments, and benchmarks
 Dockerfile        Production image still serves app:app
@@ -379,8 +378,8 @@ MarketEngine`) and new route code should live in `backend/web/`. The root
 
 The React app is the main UI and covers every page. It runs separately from
 Flask and forwards `/api/*` to it. See [frontend/README.md](frontend/README.md)
-and [docs/FRONTEND-ARCHITECTURE.md](docs/FRONTEND-ARCHITECTURE.md). The previous
-Flask-served pages remain available on port 5000 until they are retired.
+and [docs/FRONTEND-ARCHITECTURE.md](docs/FRONTEND-ARCHITECTURE.md). Flask on
+port 5000 serves only the API.
 
 ## Contributing
 

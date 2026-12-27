@@ -74,7 +74,6 @@ prescribed, use codex/<short-description>.
 | Background work | jobs.py | Durable jobs, inline test mode, worker handlers and progress |
 | Auth/security | auth.py, app.py | Sessions, API keys, rate limits, CSRF, audit, security headers |
 | Frontend | frontend/src/ | React, Tailwind and shadcn/ui; calls Flask through lib/api.ts only |
-| Previous UI | templates/, static/ | Server-rendered pages kept until retired; no new features |
 | Verification | tests/, scripts/smoke.py | Unit/API contracts and offline end-to-end proof |
 | Experiments | scripts/ab_*.py | Reproducible model experiments and verdicts |
 
@@ -96,9 +95,8 @@ python -m unittest tests.test_prediction
 python scripts/smoke.py
 ~~~
 
-The same workflow runs `ruff check .` using `.ruff.toml`, checks every
-`static/js/*.js` file with `node --check`, and runs the fast suite under
-`coverage` with a 30% minimum report threshold.
+The same workflow runs `ruff check .` using `.ruff.toml`, builds the frontend,
+and runs the fast suite under `coverage` with a 30% minimum report threshold.
 
 Entry points:
 
@@ -267,7 +265,7 @@ verdict but do not change production behavior.
 6. Read the targeted tests as a reviewer: do they prove acceptance criteria,
    failure paths, and no-network behavior?
 7. Run targeted tests, fast gate, and smoke.
-8. Update README, templates/learn.html, and docs/ when behavior or
+8. Update README, frontend/src/pages/Learn.tsx, and docs/ when behavior or
    configuration changes.
 9. Write a PR body with summary, issue link, risks, migration notes, and exact
    verification results.

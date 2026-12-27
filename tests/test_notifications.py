@@ -12,7 +12,7 @@ class TestNotificationCenter(unittest.TestCase):
         self.market = MarketEngine()
         self.app = create_app(db_path=f.name, market=self.market, start_live=False)
         self.client = self.app.test_client()
-        self.client.post("/register", data={"username": "alice", "password": "password123"})
+        self.client.post("/api/auth/register", json={"username": "alice", "password": "password123"})
 
     def fire_alert(self):
         price = self.market.get("AAPL")["price"]
@@ -42,8 +42,8 @@ class TestNotificationCenter(unittest.TestCase):
     def test_isolation_between_users(self):
         self.fire_alert()
         nid = self.client.get("/api/notifications").get_json()["notifications"][0]["id"]
-        self.client.get("/logout")
-        self.client.post("/register", data={"username": "bob", "password": "password456"})
+        self.client.post("/api/auth/logout")
+        self.client.post("/api/auth/register", json={"username": "bob", "password": "password456"})
         self.assertEqual(self.client.get("/api/notifications").get_json()["notifications"], [])
         self.assertEqual(self.client.post(f"/api/notifications/{nid}/read").status_code, 404)
 
@@ -69,10 +69,6 @@ class TestNotificationCenter(unittest.TestCase):
         self.assertTrue({"idx_prediction_log_user_date", "idx_alerts_user_active",
                          "idx_notifications_user_id",
                          "idx_digest_snapshots_user"} <= names)
-
-    def test_page_loads(self):
-        self.assertEqual(self.client.get("/notifications").status_code, 200)
-
 
 class TelegramAlertsTests(unittest.TestCase):
     def test_telegram_masking_and_injected_transport(self):

@@ -28,7 +28,6 @@ class TestCorrelationMatrix(unittest.TestCase):
         self.assertEqual(len(d["symbols"]), len(_sample_symbols(in_syms)))
         self.assertEqual(len(d["matrix"]), len(d["symbols"]))
         self.assertEqual(c.get("/api/correlations?lookback=10").status_code, 400)
-        self.assertEqual(c.get("/correlations").status_code, 200)
 
 
 class TestBreadth(unittest.TestCase):
@@ -82,7 +81,6 @@ class TestLeaderboards(unittest.TestCase):
                        auth_required=False).test_client()
         d = c.get("/api/leaderboards?market=IN").get_json()
         self.assertEqual(len(d["by_horizon"]["7"]["top"]), 10)
-        self.assertEqual(c.get("/leaderboards").status_code, 200)
 
 
 class TestCorrelatedPeers(unittest.TestCase):

@@ -24,7 +24,6 @@ class TestSettings(unittest.TestCase):
                                          json={"nope": "x"}).status_code, 400)
         self.assertEqual(self.client.put("/api/account/settings",
                                          json={"theme": "purple"}).status_code, 400)
-        self.assertEqual(self.client.get("/settings").status_code, 200)
 
     def test_store_isolation(self):
         store = Store(self.db_path)

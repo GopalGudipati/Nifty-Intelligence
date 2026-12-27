@@ -23,7 +23,6 @@ class TestCompare(unittest.TestCase):
         self.assertEqual(set(d["returns"]), {"AAPL", "TCS"})
         self.assertEqual(c.get("/api/compare?symbols=NOPE").status_code, 400)
         self.assertEqual(c.get("/api/compare?symbols=AAPL&range=1D").status_code, 400)
-        self.assertEqual(c.get("/compare").status_code, 200)
 
 
 if __name__ == "__main__":
