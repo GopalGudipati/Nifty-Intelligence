@@ -42,7 +42,6 @@ class TestDividends(unittest.TestCase):
         data = self.client.get("/api/dividends/upcoming?days=90").get_json()
         syms = [r["symbol"] for r in data["upcoming"]]
         self.assertEqual(syms, ["AAPL", "TCS"])  # RELIANCE ex-date already past
-        self.assertEqual(self.client.get("/dividends").status_code, 200)
         self.assertEqual(self.client.get(
             "/api/dividends/upcoming?days=-1").status_code, 400)
 

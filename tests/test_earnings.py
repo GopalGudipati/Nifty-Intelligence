@@ -149,12 +149,6 @@ class TestEarnings(unittest.TestCase):
             "/api/earnings/upcoming?days=-1").status_code, 400)
 
 
-    def test_digest_page_has_earnings_section(self):
-        body = self.client.get("/digest").get_data(as_text=True)
-        self.assertIn("Upcoming earnings (30d)", body)
-        self.assertIn("earnUpcomingRows", body)
-
-
     def test_earnings_move_estimate(self):
         from tracking import earnings_move
 
@@ -168,12 +162,6 @@ class TestEarnings(unittest.TestCase):
         p = self.client.get("/api/stocks/AAPL/prediction").get_json()
         self.assertIsNotNone(p["earnings_move"])
         self.assertGreater(p["earnings_move"]["expected_move"], 0)
-
-
-    def test_earnings_calendar_page(self):
-        body = self.client.get("/earnings-calendar").get_data(as_text=True)
-        self.assertIn("Earnings Calendar", body)
-        self.assertIn('id="daysInput"', body)
 
 
     def test_earnings_events_endpoint(self):

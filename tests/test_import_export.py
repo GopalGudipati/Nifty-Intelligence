@@ -18,8 +18,8 @@ class TestImportExport(unittest.TestCase):
         f.close()
         app = create_app(db_path=f.name, market=MarketEngine(), start_live=False)
         client = app.test_client()
-        self.assertEqual(client.post("/register", data={
-            "username": "exportuser", "password": "password123"}).status_code, 302)
+        self.assertEqual(client.post("/api/auth/register", json={
+            "username": "exportuser", "password": "password123"}).status_code, 201)
         user = client.get("/api/export").get_json()["user"]
         self.assertEqual(set(user), {"id", "username"})
         self.assertEqual(user["username"], "exportuser")

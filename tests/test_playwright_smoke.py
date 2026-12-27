@@ -1,5 +1,10 @@
-import json
+"""Browser smoke tests: the built React app talking to a real Flask backend.
+
+Build the frontend first: ``cd frontend && npm ci && npm run build``.
+"""
+
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -9,10 +14,13 @@ import unittest
 import urllib.error
 import urllib.request
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FRONTEND = os.path.join(ROOT, "frontend")
+
 SERVER_SCRIPT = r'''
 import os
 
-from app_runtime import create_app
+from backend.app_runtime import create_app
 
 
 def fake_chain(symbol_currency, expiry=None):
@@ -35,7 +43,6 @@ app = create_app(
     db_path=os.environ["STOCK_DB_PATH"],
     market_mode="simulated",
     start_live=False,
-    auth_required=False,
     options_chain_fetcher=fake_chain,
 )
 app.run(
@@ -51,6 +58,24 @@ def free_port():
         return sock.getsockname()[1]
 
 
+PAGES = [
+    "/", "/nifty", "/stock/AAPL", "/screener?fast=1&market=US", "/compare",
+    "/layouts", "/portfolio", "/alerts", "/notifications", "/planner",
+    "/dividends", "/earnings-calendar", "/learn", "/account", "/settings",
+    "/api-docs",
+]
+UNNAMED = """() => {
+  const named = (e) => e.getAttribute('aria-label') || e.title || e.textContent.trim()
+    || (e.labels && e.labels.length);
+  return [...document.querySelectorAll('button, input, select, a, canvas')]
+    .filter((e) => e.getClientRects().length && e.type !== 'hidden'
+      && !e.closest('[aria-hidden=true]') && !named(e))
+    .map((e) => e.outerHTML.slice(0, 120));
+}"""
+LOADED = """() => document.querySelector('#main h1')
+  && !document.querySelector('#main [aria-label=Loading]')"""
+
+
 class PlaywrightSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -59,364 +84,144 @@ class PlaywrightSmokeTests(unittest.TestCase):
         except ImportError:
             raise unittest.SkipTest(
                 "install requirements-test.txt for Playwright") from None
+        vite = os.path.join(FRONTEND, "node_modules", "vite", "bin", "vite.js")
+        if not (shutil.which("node") and os.path.exists(vite)
+                and os.path.exists(os.path.join(FRONTEND, "dist", "index.html"))):
+            raise unittest.SkipTest("build the frontend first: npm ci && npm run build")
 
-        cls._playwright_error = Error
-        cls._pw = sync_playwright().start()
+        pw = sync_playwright().start()
+        cls.addClassCleanup(pw.stop)
         try:
-            cls._browser = cls._pw.chromium.launch(headless=True)
-        except cls._playwright_error as exc:
-            cls._pw.stop()
-            raise unittest.SkipTest(
-                f"Chromium is unavailable: {exc}") from exc
-        cls._start_server()
+            cls.browser = pw.chromium.launch(
+                executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM") or None)
+        except Error as exc:
+            raise unittest.SkipTest(f"Chromium is unavailable: {exc}") from exc
+        cls.addClassCleanup(cls.browser.close)
+
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.addClassCleanup(tmp.cleanup)
+        api_port, ui_port = free_port(), free_port()
+        api = f"http://127.0.0.1:{api_port}"
+        cls.url = f"http://localhost:{ui_port}"
+        cls._run([sys.executable, "-c", SERVER_SCRIPT], ROOT, f"{api}/api/health", {
+            "STOCK_DB_PATH": os.path.join(tmp.name, "playwright.db"),
+            "STOCK_SECRET_KEY": "playwright-test-secret",
+            "STOCK_TEST_PORT": str(api_port),
+        })
+        cls._run(["node", vite, "preview", "--port", str(ui_port), "--strictPort"],
+                 FRONTEND, f"{cls.url}/api/health", {"VITE_BACKEND_URL": api})
 
     @classmethod
-    def _start_server(cls):
-        cls._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        port = free_port()
-        env = os.environ.copy()
-        env.update({
-            "STOCK_DB_PATH": os.path.join(cls._tmp.name, "playwright.db"),
-            "STOCK_MARKET_MODE": "simulated",
-            "STOCK_SECRET_KEY": "playwright-test-secret",
-            "STOCK_TEST_PORT": str(port),
-        })
-        cls._server = subprocess.Popen(
-            [sys.executable, "-c", SERVER_SCRIPT],
-            cwd=os.path.dirname(os.path.dirname(__file__)),
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        cls._base_url = f"http://127.0.0.1:{port}"
-        deadline = time.time() + 30
+    def _run(cls, command, cwd, ready_url, env):
+        process = subprocess.Popen(command, cwd=cwd, env={**os.environ, **env},
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def stop():
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+
+        cls.addClassCleanup(stop)
+        deadline = time.time() + 60
         while time.time() < deadline:
             try:
-                with urllib.request.urlopen(
-                    f"{cls._base_url}/api/health", timeout=2) as response:
+                with urllib.request.urlopen(ready_url, timeout=2) as response:
                     if response.status == 200:
                         return
             except (OSError, urllib.error.URLError):
-                if cls._server.poll() is not None:
-                    detail = cls._server.stderr.read()
-                    raise RuntimeError(
-                        f"Flask server exited early: {detail}") from None
+                if process.poll() is not None:
+                    raise RuntimeError(f"{command[0]} exited early") from None
                 time.sleep(0.2)
-        raise RuntimeError("Flask server did not become ready")
-
-    @classmethod
-    def _stop_server(cls):
-        if hasattr(cls, "_server"):
-            server = cls._server
-            server.terminate()
-            try:
-                server.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                server.kill()
-                server.wait(timeout=5)
-            if server.stderr:
-                server.stderr.close()
-            del cls._server
-        if hasattr(cls, "_tmp"):
-            cls._tmp.cleanup()
-            del cls._tmp
+        raise RuntimeError(f"{ready_url} did not become ready")
 
     def setUp(self):
-        if not hasattr(self.__class__, "_server"):
-            self.__class__._start_server()
+        self.context = self.browser.new_context()
+        self.addCleanup(self.context.close)
+        self.page = self.context.new_page()
+        self.page.set_default_timeout(60_000)
+        self.errors = []
+        self.page.on("pageerror", lambda exc: self.errors.append(str(exc)))
 
-    def tearDown(self):
-        self.__class__._stop_server()
+    def sign_up(self, name):
+        self.page.goto(f"{self.url}/register")
+        self.page.fill("[name=username]", name)
+        self.page.fill("[name=password]", "password123")
+        self.page.click("button[type=submit]")
+        self.page.wait_for_selector("#main h1")
 
-    @classmethod
-    def tearDownClass(cls):
-        if hasattr(cls, "_browser"):
-            cls._browser.close()
-        if hasattr(cls, "_pw"):
-            cls._pw.stop()
-        cls._stop_server()
+    def test_login_logout_and_protected_pages(self):
+        self.page.goto(f"{self.url}/portfolio")
+        self.page.wait_for_url("**/login**")
+        self.sign_up("auth_user")
+        self.page.get_by_role("button", name="Log out").click()
+        self.page.wait_for_url("**/login**")
+        self.page.fill("[name=username]", "auth_user")
+        self.page.fill("[name=password]", "wrong-password")
+        self.page.click("button[type=submit]")
+        self.page.get_by_text("Invalid username or password").wait_for()
+        self.page.goto(f"{self.url}/account")
+        self.page.wait_for_url("**/login**")
+        self.assertEqual(self.errors, [])
 
-    def test_01_stock_page_chart_and_options_table_render(self):
-        page = self._browser.new_page()
-        try:
-            page.route(
-                "**/api/**",
-                lambda route: route.continue_()
-                if any(path in route.request.url for path in (
-                    "/api/stocks/AAPL/history",
-                    "/api/stocks/AAPL/options/chain",
-                )) else route.abort(),
-            )
-            page.goto(f"{self._base_url}/stock/AAPL", wait_until="domcontentloaded")
-            self.assertIn("/stock/AAPL", page.url)
-            self.assertIn("AAPL", page.locator("h1").first.inner_text())
+    def test_pages_render_and_controls_have_names(self):
+        self.sign_up("page_user")
+        for path in PAGES:
+            with self.subTest(path=path):
+                self.page.goto(self.url + path)
+                self.page.wait_for_function(LOADED)
+                self.assertEqual(self.page.evaluate(UNNAMED), [])
+                self.page.set_viewport_size({"width": 390, "height": 844})
+                overflow = "document.documentElement.scrollWidth - innerWidth"
+                self.assertLessEqual(self.page.evaluate(overflow), 0)
+                self.page.set_viewport_size({"width": 1280, "height": 800})
+        self.assertEqual(self.errors, [])
 
-            page.wait_for_function(
-                "() => typeof loadChart === 'function' && typeof loadOptionsChain === 'function'"
-            )
-            page.evaluate("() => loadChart()")
-            chart = page.locator("#chart")
-            chart.wait_for(state="visible", timeout=30_000)
-            self.assertTrue(chart.evaluate(
-                "canvas => canvas.getContext('2d') !== null && canvas.width > 0"))
+    def test_stock_chart_and_option_chain(self):
+        self.sign_up("chart_user")
+        self.page.goto(f"{self.url}/stock/AAPL")
+        chart = self.page.locator('canvas[aria-label="AAPL price chart"]')
+        chart.wait_for()
+        painted = chart.evaluate(
+            "c => c.getContext('2d').getImageData(0, 0, c.width, c.height)"
+            ".data.some((v) => v)")
+        self.assertTrue(painted)
+        self.page.get_by_role("tab", name="Options").click()
+        self.page.get_by_role("button", name="Refresh chain").click()
+        self.page.get_by_role("button", name="Straddle").click()
+        self.page.locator('canvas[aria-label="Strategy payoff"]').wait_for()
+        self.assertEqual(self.errors, [])
 
-            # Prediction is intentionally the slowest stock-page request. Ask
-            # the chain renderer directly so this smoke test remains focused
-            # on the options contract instead of depending on request order.
-            page.wait_for_function("() => typeof loadOptionsChain === 'function'")
-            page.evaluate("() => loadOptionsChain()")
-            options = page.locator("#optionsPanel table")
-            options.wait_for(state="visible", timeout=30_000)
-            self.assertGreater(page.locator("#optionsPanel tbody tr").count(), 0)
-        finally:
-            page.close()
+    def test_add_and_remove_holding(self):
+        self.sign_up("money_user")
+        self.page.goto(f"{self.url}/portfolio")
+        form = self.page.locator("#main form").filter(has_text="Buy price")
+        form.locator("[name=symbol]").fill("msft")
+        form.locator("[name=qty]").fill("3")
+        form.get_by_role("button", name="Add holding").click()
+        cell = self.page.locator("#main td a", has_text="MSFT").first
+        cell.wait_for()
+        self.page.on("dialog", lambda dialog: dialog.accept())
+        self.page.get_by_role("button", name="Remove", exact=True).first.click()
+        self.page.get_by_text("No holdings yet. Add one below.").wait_for()
+        self.assertEqual(self.errors, [])
 
-    def _post_json(self, path, payload):
-        request = urllib.request.Request(
-            f"{self._base_url}{path}",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(request, timeout=5) as response:
-            return response.status, json.load(response)
-
-    def test_02_offline_outbox_replays_and_rejects_conflicts(self):
-        """Exercise the PWA queue and conflict policy in a real browser."""
-        page = self._browser.new_page()
-        try:
-            page.route(
-                "**/api/**",
-                lambda route: route.continue_()
-                if "/api/watchlist" in route.request.url else route.abort(),
-            )
-            page.goto(self._base_url, wait_until="domcontentloaded")
-            page.wait_for_function("() => window.offlineQueue !== undefined")
-            page.evaluate(
-                """() => {
-                    localStorage.removeItem("st_offline_queue_v1");
-                    localStorage.removeItem("st_offline_conflicts_v1");
-                    window.__offlineQueued = 0;
-                    window.__offlineConflicts = [];
-                    window.addEventListener("offline-queued", () => {
-                        window.__offlineQueued += 1;
-                    });
-                    window.addEventListener("offline-conflict", (event) => {
-                        window.__offlineConflicts.push(event.detail);
-                    });
-                }"""
-            )
-
-            page.context.set_offline(True)
-            page.evaluate(
-                """() => {
-                    const form = document.createElement("form");
-                    form.action = "/api/watchlist";
-                    form.method = "post";
-                    form.dataset.offlineQueue = "";
-                    const symbol = document.createElement("input");
-                    symbol.name = "symbol";
-                    symbol.value = "AAPL";
-                    form.append(symbol);
-                    document.body.append(form);
-                    form.requestSubmit();
-                }"""
-            )
-            page.wait_for_function(
-                """() => window.__offlineQueued >= 1 &&
-                    JSON.parse(localStorage.getItem("st_offline_queue_v1") || "[]").length === 1"""
-            )
-
-            page.context.set_offline(False)
-            page.evaluate("() => window.offlineQueue.flush()")
-            page.wait_for_function(
-                """() => JSON.parse(localStorage.getItem("st_offline_queue_v1") || "[]").length === 0"""
-            )
-            watchlist = page.evaluate(
-                """async () => (await fetch("/api/watchlist")).json()"""
-            )
-            self.assertIn("AAPL", {row["symbol"] for row in watchlist})
-
-            snapshot = page.evaluate(
-                """async () => (await fetch("/api/watchlist")).json()"""
-            )
-            page.context.set_offline(True)
-            page.evaluate(
-                """snapshot => {
-                    localStorage.setItem("st_offline_queue_v1", JSON.stringify([{
-                        url: "/api/watchlist",
-                        method: "POST",
-                        body: {symbol: "NVDA"},
-                        snapshotUrl: "/api/watchlist",
-                        snapshot,
-                    }]));
-                }""",
-                snapshot,
-            )
-
-            status, _ = self._post_json("/api/watchlist", {"symbol": "TSLA"})
-            self.assertEqual(status, 201)
-
-            page.context.set_offline(False)
-            page.evaluate("() => window.offlineQueue.flush()")
-            page.wait_for_function(
-                """() => JSON.parse(localStorage.getItem("st_offline_queue_v1") || "[]").length === 0 &&
-                    JSON.parse(localStorage.getItem("st_offline_conflicts_v1") || "[]").length >= 1"""
-            )
-            conflicts = page.evaluate(
-                """() => ({
-                    events: window.__offlineConflicts,
-                    stored: JSON.parse(localStorage.getItem("st_offline_conflicts_v1") || "[]"),
-                })"""
-            )
-            self.assertTrue(conflicts["events"])
-            self.assertIn(
-                "server state changed while offline",
-                conflicts["stored"][-1]["reason"],
-            )
-            watchlist = page.evaluate(
-                """async () => (await fetch("/api/watchlist")).json()"""
-            )
-            symbols = {row["symbol"] for row in watchlist}
-            self.assertIn("TSLA", symbols)
-            self.assertNotIn("NVDA", symbols)
-        finally:
-            page.close()
-    def test_03_chart_touch_gestures_change_window_and_double_tap_resets(self):
-        """Exercise pinch zoom, two-finger pan, and touch reset in a browser."""
-        page = self._browser.new_page()
-        try:
-            page.route(
-                "**/api/**",
-                lambda route: route.continue_()
-                if "/api/stocks/AAPL/history" in route.request.url else route.abort(),
-            )
-            page.goto(f"{self._base_url}/stock/AAPL", wait_until="domcontentloaded")
-            page.wait_for_function("() => typeof loadChart === 'function'")
-            page.evaluate("() => loadChart()")
-            page.wait_for_function(
-                "() => document.querySelector('#chart')?._chartScale?.count > 20"
-            )
-
-            initial = page.evaluate(
-                """() => {
-                    const view = document.querySelector('#chart')._chartScale.view;
-                    return {start: view.start, end: view.end};
-                }"""
-            )
-            self.assertEqual(initial["start"], 0)
-            self.assertGreater(initial["end"], 10)
-
-            page.evaluate(
-                """() => {
-                    const canvas = document.querySelector('#chart');
-                    const emit = (type, pointerId, x, y) => canvas.dispatchEvent(
-                        new PointerEvent(type, {
-                            bubbles: true, pointerId, pointerType: 'touch',
-                            isPrimary: pointerId === 1, clientX: x, clientY: y,
-                        })
-                    );
-                    // Start two fingers, then spread them. The implementation
-                    // treats the increased distance as a narrower index window.
-                    emit('pointerdown', 1, 320, 160);
-                    emit('pointerdown', 2, 680, 160);
-                    emit('pointermove', 1, 240, 160);
-                    emit('pointermove', 2, 760, 160);
-                    emit('pointerup', 1, 240, 160);
-                    emit('pointerup', 2, 760, 160);
-                }"""
-            )
-            zoomed = page.evaluate(
-                """() => {
-                    const canvas = document.querySelector('#chart');
-                    const view = canvas._chartScale.view;
-                    return {start: view.start, end: view.end};
-                }"""
-            )
-            self.assertLess(
-                zoomed["end"] - zoomed["start"],
-                initial["end"] - initial["start"],
-                f"gesture did not zoom: initial={initial}, zoomed={zoomed}",
-            )
-
-            page.evaluate(
-                """() => {
-                    const canvas = document.querySelector('#chart');
-                    const emit = (type, pointerId, x, y) => canvas.dispatchEvent(
-                        new PointerEvent(type, {
-                            bubbles: true, pointerId, pointerType: 'touch',
-                            isPrimary: pointerId === 1, clientX: x, clientY: y,
-                        })
-                    );
-                    // Move both fingers together to pan the already zoomed view.
-                    emit('pointerdown', 1, 420, 160);
-                    emit('pointerdown', 2, 620, 160);
-                    emit('pointermove', 1, 320, 160);
-                    emit('pointermove', 2, 520, 160);
-                    emit('pointerup', 1, 320, 160);
-                    emit('pointerup', 2, 520, 160);
-                }"""
-            )
-            panned = page.evaluate(
-                """() => {
-                    const view = document.querySelector('#chart')._chartScale.view;
-                    return {start: view.start, end: view.end};
-                }"""
-            )
-            self.assertNotEqual((panned["start"], panned["end"]),
-                                (zoomed["start"], zoomed["end"]))
-
-            page.evaluate(
-                """() => {
-                    const canvas = document.querySelector('#chart');
-                    const emit = (type, pointerId) => canvas.dispatchEvent(
-                        new PointerEvent(type, {
-                            bubbles: true, pointerId, pointerType: 'touch',
-                            isPrimary: pointerId === 1, clientX: 500, clientY: 160,
-                        })
-                    );
-                    emit('pointerdown', 1); emit('pointerup', 1);
-                    emit('pointerdown', 1); emit('pointerup', 1);
-                }"""
-            )
-            reset = page.evaluate(
-                """() => {
-                    const view = document.querySelector('#chart')._chartScale.view;
-                    return {start: view.start, end: view.end};
-                }"""
-            )
-            self.assertEqual(reset, initial)
-        finally:
-            page.close()
-
-    def test_04_csp_allows_external_scripts_and_csrf_injection(self):
-        """Strict CSP must not block the app's own scripts or forms."""
-        page = self._browser.new_page()
-        violations = []
-        page.on(
-            "console",
-            lambda msg: violations.append(msg.text)
-            if ("Content Security Policy" in msg.text
-                or "Refused to" in msg.text) else None,
-        )
-        try:
-            page.route("**/api/**", lambda route: route.abort())
-            page.goto(f"{self._base_url}/login", wait_until="domcontentloaded")
-            page.wait_for_function(
-                "() => typeof window.toggleBottomSheet === 'function'")
-            # csrf.js attaches a hidden CSRF token to the POST login form.
-            page.wait_for_function(
-                """() => !!document.querySelector(
-                    'form[action="/login"] input[name="csrf_token"]')"""
-            )
-            page.goto(f"{self._base_url}/stock/AAPL",
-                      wait_until="domcontentloaded")
-            page.wait_for_function(
-                "() => typeof loadChart === 'function'")
-            self.assertEqual(violations, [])
-        finally:
-            page.close()
+    def test_offline_shows_saved_pages_and_logout_clears_them(self):
+        self.sign_up("offline_user")
+        self.page.evaluate("navigator.serviceWorker.ready.then(() => true)")
+        self.page.reload()
+        self.page.wait_for_selector("#main td a")
+        self.context.set_offline(True)
+        self.page.reload()
+        self.page.wait_for_selector("#main td a")
+        self.context.set_offline(False)
+        self.page.reload()
+        self.page.get_by_role("button", name="Log out").click()
+        self.page.wait_for_url("**/login**")
+        self.page.wait_for_function(
+            "caches.has('stock-tracker-ui-data').then((found) => !found)")
 
 
 if __name__ == "__main__":

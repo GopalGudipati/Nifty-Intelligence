@@ -83,7 +83,7 @@ class TestDigestSnapshots(unittest.TestCase):
         self.db_path = f.name
         self.app = create_app(db_path=f.name, market=MarketEngine(), start_live=False)
         self.client = self.app.test_client()
-        self.client.post("/register", data={"username": "alice", "password": "password123"})
+        self.client.post("/api/auth/register", json={"username": "alice", "password": "password123"})
         self.client.post("/api/watchlist", json={"symbol": "AAPL"})
 
     def test_snapshot_and_compare_flow(self):

@@ -160,9 +160,5 @@ class TestAlertApi(unittest.TestCase):
         self.assertEqual(self.client.post("/api/alerts", json={
             "symbol": "AAPL", "condition": "trailing", "trailing_pct": 95}).status_code, 400)
 
-    def test_alerts_page_loads(self):
-        self.assertEqual(self.client.get("/alerts").status_code, 200)
-
-
 if __name__ == "__main__":
     unittest.main()

@@ -20,7 +20,6 @@ class TestApiDocs(unittest.TestCase):
         paths = {r["path"] for r in rows}
         self.assertIn("/api/stocks/<symbol>/prediction?horizon=", paths)
         self.assertIn("/api/portfolio/tax-buckets", paths)
-        self.assertEqual(c.get("/api-docs").status_code, 200)
 
     def test_account_routes_use_account_blueprint(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
@@ -117,34 +116,9 @@ class TestApiDocs(unittest.TestCase):
         self.assertIn("CHECK_STRATEGY_ALERTS", app.config)
         self.assertIn("CHECK_OI_ALERTS", app.config)
 
-    def test_layouts_page_loads(self):
-        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        f.close()
-        c = create_app(db_path=f.name, market=MarketEngine(), start_live=False,
-                       auth_required=False).test_client()
-        res = c.get("/layouts")
-        self.assertEqual(res.status_code, 200)
-        html = res.get_data(as_text=True)
-        self.assertIn("Chart layouts", html)
-        self.assertIn('id="replayToggle"', html)  # synced replay controls
-        self.assertIn('id="replayRange"', html)
-        # Magnet snap toggle lives on the stock page drawing toolbar.
-        stock = c.get("/stock/AAPL")
-        self.assertEqual(stock.status_code, 200)
-        self.assertIn('id="magnetToggle"', stock.get_data(as_text=True))
-
-
 class TestRouteAudit(unittest.TestCase):
-    # Page routes intentionally not in the JSON API inventory.
-    PAGE_ROUTES = {"/", "/stock/<symbol>", "/portfolio", "/predictions",
-                   "/screener", "/accuracy", "/alerts", "/digest", "/learn",
-                   "/data-quality", "/correlations", "/leaderboards",
-                   "/dividends", "/notifications", "/account", "/settings",
-                   "/api-docs", "/planner", "/compare", "/earnings-calendar",
-                   "/indices/options", "/layouts",
-                   "/offline", "/sw.js",
-                   "/login", "/register", "/logout",
-                   "/oauth/<provider>/login", "/oauth/<provider>/callback"}
+    # Browser entry points that are not part of the JSON API inventory.
+    PAGE_ROUTES = {"/", "/oauth/<provider>/login", "/oauth/<provider>/callback"}
 
     def test_every_route_documented(self):
         f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
@@ -158,8 +132,6 @@ class TestRouteAudit(unittest.TestCase):
                 documented.add((m, path))
         missing = []
         for rule in app.url_map.iter_rules():
-            if rule.endpoint == "static":
-                continue
             for method in (rule.methods or set()) - {"OPTIONS", "HEAD"}:
                 if rule.rule in self.PAGE_ROUTES:
                     continue
@@ -168,26 +140,5 @@ class TestRouteAudit(unittest.TestCase):
         self.assertEqual(missing, [], f"Undocumented routes: {missing}")
 
 
-class TestPwa(unittest.TestCase):
-    def test_manifest_sw_and_offline(self):
-        f = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        f.close()
-        c = create_app(db_path=f.name, market=MarketEngine(), start_live=False).test_client()
-        manifest = c.get("/static/manifest.webmanifest")
-        try:
-            self.assertEqual(manifest.status_code, 200)
-            self.assertEqual(manifest.get_json()["name"], "Stock Tracker")
-        finally:
-            manifest.close()
-        sw = c.get("/sw.js")
-        try:
-            self.assertEqual(sw.status_code, 200)
-            self.assertEqual(sw.headers.get("Service-Worker-Allowed"), "/")
-        finally:
-            sw.close()
-        self.assertEqual(c.get("/offline").status_code, 200)  # public even logged out
-
-
 if __name__ == "__main__":
     unittest.main()
-

@@ -26,7 +26,7 @@ web/<module>.py        old route import compatibility shims
 - New code should use `backend.*` and `backend.web.*` imports.
 
 The shims contain no business logic. They preserve compatibility while callers
-move to package-qualified imports. Templates, static assets, configuration,
+move to package-qualified imports. Configuration,
 SQLite locations, and API URLs remain rooted at the repository/application
 working directory. The market universe loader intentionally continues to read
 `universe_extra.json` from the repository root.

@@ -26,8 +26,8 @@ def main():
     c = app.test_client()
     check("health public", c.get("/api/health").status_code == 200)
     check("unauth stocks blocked", c.get("/api/stocks").status_code == 401)
-    c.post("/register", data={"username": "smoke", "password": "password123"})
-    check("home after register", c.get("/").status_code == 200)
+    c.post("/api/auth/register", json={"username": "smoke", "password": "password123"})
+    check("stocks after register", c.get("/api/stocks").status_code == 200)
     c.post("/api/watchlist", json={"symbol": "AAPL"})
     c.post("/api/portfolio", json={"symbol": "AAPL", "qty": 2, "buy_price": 100})
     price = c.get("/api/stocks/NVDA").get_json()["price"]
@@ -57,10 +57,6 @@ def main():
     check("dividend income shape", "by_currency" in div)
     health = c.get("/api/portfolio/health").get_json()
     check("portfolio health shape", "by_currency" in health)
-    check("index options page", c.get("/indices/options").status_code == 200)
-    check("layouts page", c.get("/layouts").status_code == 200)
-    check("stock page magnet toggle",
-          "magnetToggle" in c.get("/stock/AAPL").get_data(as_text=True))
     check("btc quote", c.get("/api/stocks/BTCUSD").status_code == 200)
     check("corp actions unknown 404",
           c.get("/api/stocks/NOPE/corporate-actions").status_code == 404)
@@ -119,7 +115,7 @@ def main():
     db2 = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
     db2.close()
     c2 = create_app(db_path=db2.name, market=MarketEngine(), start_live=False).test_client()
-    c2.post("/register", data={"username": "smoke2", "password": "password123"})
+    c2.post("/api/auth/register", json={"username": "smoke2", "password": "password123"})
     out = c2.post("/api/import", json=exported).get_json()
     check("import roundtrip", out["watchlist_added"] == 1 and out["holdings_imported"] == 1)
     print("SMOKE OK")

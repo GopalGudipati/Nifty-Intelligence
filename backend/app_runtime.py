@@ -139,12 +139,8 @@ def create_app(db_path=None, market=None, start_live=True,
                broker_fetcher=None, bhavcopy_fetcher=None,
                webpush_sender=None, feed_manager=None):
     db_path = db_path or os.environ.get("STOCK_DB_PATH", "stock.db")
-    app_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    app = Flask(
-        __name__,
-        template_folder=os.path.join(app_root, "templates"),
-        static_folder=os.path.join(app_root, "static"),
-    )
+    # API only: the web UI is the React app in frontend/.
+    app = Flask(__name__, static_folder=None)
     app.register_blueprint(docs_bp)
     https_enabled = os.environ.get("STOCK_HTTPS", "0").strip().lower() in {
         "1", "true", "yes", "on",

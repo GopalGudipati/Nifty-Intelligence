@@ -11,7 +11,7 @@ class TestApiKeys(unittest.TestCase):
         f.close()
         self.app = create_app(db_path=f.name, market=MarketEngine(), start_live=False)
         self.alice = self.app.test_client()
-        self.alice.post("/register", data={"username": "alice", "password": "password123"})
+        self.alice.post("/api/auth/register", json={"username": "alice", "password": "password123"})
         self.alice.post("/api/portfolio", json={"symbol": "AAPL", "qty": 2, "buy_price": 100})
 
     def make_key(self, client=None, name="k1"):
@@ -41,7 +41,7 @@ class TestApiKeys(unittest.TestCase):
     def test_key_scoped_to_owner(self):
         alice_key = self.make_key()
         bob = self.app.test_client()
-        bob.post("/register", data={"username": "bob", "password": "password456"})
+        bob.post("/api/auth/register", json={"username": "bob", "password": "password456"})
         bob.post("/api/portfolio", json={"symbol": "MSFT", "qty": 1, "buy_price": 100})
         bob_key = bob.post("/api/account/api-keys", json={"name": "b"}).get_json()
         stranger = self.app.test_client()

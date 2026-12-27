@@ -82,9 +82,9 @@ class MfaApiTests(unittest.TestCase):
         self.app = create_app(db_path=f.name, market=MarketEngine(),
                               start_live=False)
         self.client = self.app.test_client()
-        res = self.client.post("/register", data={
+        res = self.client.post("/api/auth/register", json={
             "username": "alice", "password": "password123"})
-        self.assertEqual(res.status_code, 302)
+        self.assertEqual(res.status_code, 201)
 
     def _setup_and_enable(self):
         setup = self.client.post("/api/account/mfa/setup")
@@ -109,13 +109,13 @@ class MfaApiTests(unittest.TestCase):
         self.assertEqual(
             self.client.post("/api/account/mfa/setup").status_code, 409)
 
-        self.client.get("/logout")
+        self.client.post("/api/auth/logout")
         # Password alone is not enough when MFA is enabled.
-        no_code = self.client.post("/login", data={
+        no_code = self.client.post("/api/auth/login", json={
             "username": "alice", "password": "password123"})
         self.assertEqual(no_code.status_code, 401)
-        self.assertIn('name="totp"', no_code.get_data(as_text=True))
-        bad = self.client.post("/login", data={
+        self.assertTrue(no_code.get_json()["mfa_required"])
+        bad = self.client.post("/api/auth/login", json={
             "username": "alice", "password": "password123", "totp": "000000"})
         self.assertEqual(bad.status_code, 401)
         self.assertIn("Invalid authenticator code", bad.get_data(as_text=True))
@@ -124,23 +124,23 @@ class MfaApiTests(unittest.TestCase):
         # Enabling consumed the current step, so log in with the next step's
         # code (accepted by the +/-1 clock-skew window).
         code = totp_code(payload["secret"], timestamp=now + 30)
-        ok = self.client.post("/login", data={
+        ok = self.client.post("/api/auth/login", json={
             "username": "alice", "password": "password123", "totp": code})
-        self.assertEqual(ok.status_code, 302, ok.get_data(as_text=True)[:200])
-        self.assertEqual(self.client.get("/").status_code, 200)
+        self.assertEqual(ok.status_code, 200, ok.get_data(as_text=True)[:200])
+        self.assertEqual(self.client.get("/api/stocks").status_code, 200)
         # Logout and replay the same code: replay is rejected.
-        self.client.get("/logout")
-        replay = self.client.post("/login", data={
+        self.client.post("/api/auth/logout")
+        replay = self.client.post("/api/auth/login", json={
             "username": "alice", "password": "password123", "totp": code})
         self.assertEqual(replay.status_code, 401)
         # A code for the following step succeeds.
-        self.client.get("/logout")
+        self.client.post("/api/auth/logout")
         with mock.patch("mfa.time.time", return_value=now + 30):
             next_code = totp_code(payload["secret"], timestamp=now + 60)
-            res = self.client.post("/login", data={
+            res = self.client.post("/api/auth/login", json={
                 "username": "alice", "password": "password123",
                 "totp": next_code})
-        self.assertEqual(res.status_code, 302, res.get_data(as_text=True)[:200])
+        self.assertEqual(res.status_code, 200, res.get_data(as_text=True)[:200])
 
     def test_disable_requires_password_and_valid_code(self):
         payload = self._setup_and_enable()
@@ -156,23 +156,9 @@ class MfaApiTests(unittest.TestCase):
         self.assertEqual(ok.status_code, 200, ok.get_data(as_text=True))
         self.assertFalse(self.client.get("/api/account/mfa").get_json()["enabled"])
         # Without MFA, password-only login works again.
-        self.client.get("/logout")
-        self.assertEqual(self.client.post("/login", data={
-            "username": "alice", "password": "password123"}).status_code, 302)
-
-    def test_account_page_has_mfa_controls(self):
-        body = self.client.get("/account").get_data(as_text=True)
-        for marker in ('id="mfaCard"', 'id="mfaEnableForm"',
-                       'id="mfaDisableForm"', "/static/js/account.js"):
-            self.assertIn(marker, body)
-        response = self.client.get("/static/js/account.js")
-        try:
-            js = response.get_data(as_text=True)
-        finally:
-            response.close()
-        self.assertIn("/api/account/mfa/setup", js)
-        self.assertIn("/api/account/mfa/enable", js)
-
+        self.client.post("/api/auth/logout")
+        self.assertEqual(self.client.post("/api/auth/login", json={
+            "username": "alice", "password": "password123"}).status_code, 200)
 
 if __name__ == "__main__":
     unittest.main()

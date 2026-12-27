@@ -1,4 +1,3 @@
-import re
 import tempfile
 import unittest
 
@@ -35,10 +34,7 @@ class SecurityAppTests(unittest.TestCase):
         return app
 
     def _token(self, client):
-        html = client.get("/login").get_data(as_text=True)
-        m = re.search(r'name="csrf-token" content="([^"]+)"', html)
-        self.assertIsNotNone(m)
-        return m.group(1)
+        return client.get("/api/auth/session").get_json()["csrf_token"]
 
     def test_csrf_required_for_cookie_writes(self):
         client = self._app(csrf=True).test_client()
@@ -91,9 +87,9 @@ class SecurityAppTests(unittest.TestCase):
         client = app.test_client()
         with client.session_transaction() as s:
             s["stale"] = "from-anonymous-session"
-        res = client.post("/login", data={"username": "alice",
+        res = client.post("/api/auth/login", json={"username": "alice",
                                           "password": "pw123456"})
-        self.assertEqual(res.status_code, 302)
+        self.assertEqual(res.status_code, 200)
         with client.session_transaction() as s:
             self.assertNotIn("stale", s)
             self.assertIn("user_id", s)
