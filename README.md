@@ -1,394 +1,183 @@
 # Stock Tracker
 
-A local-first market dashboard for US and Indian stocks, plus crypto, forex,
-futures, indices and ETFs. The service uses **Python 3.12 + Flask + SQLite**;
-the repo includes a React + TypeScript + Vite frontend alongside existing
-Flask-served pages during migration. It runs fully offline in simulated mode,
-and in `auto` mode it uses delayed Yahoo Finance data with a simulated fallback
-per symbol.
+A self-hosted dashboard for researching stocks, tracking a portfolio, exploring options, and testing trading strategies. The service uses Python 3.12, Flask, and SQLite. The repository also includes a React, TypeScript, and Vite frontend alongside the existing Flask-served pages during migration.
 
-## Highlights
+The app supports US and Indian equities, ETFs, indices, crypto, forex, and selected futures. Market data can come from Yahoo Finance, official NSE/BSE end-of-day bhavcopy files, or a broker account you connect with your own credentials. Simulated mode works offline; `auto` mode uses delayed Yahoo Finance data with a simulated fallback per symbol. The interface reports data status so generated prices can be distinguished from market observations.
 
-- **Market data** - 3,100+ symbols; Yahoo Finance (delayed), official NSE/BSE
-  bhavcopy EOD files, and optional BYOK broker quotes (Zerodha, Upstox, Dhan,
-  Alpaca). `STOCK_MARKET_MODE=simulated|auto|real`.
-- **Forecasting** - ensemble model (v7 conformal-blend intervals) with
-  per-horizon 1/7/30/90-day forecasts, 80% ranges, confidence signals and
-  sector/earnings context; every live forecast is logged and scored later.
-- **Charting** - line/candles, SMA/EMA/RSI/MACD/Bollinger/VWAP/Stochastic/ATR,
-  drawing tools, saved layouts, four-panel synced layouts, replay, magnet snap.
-- **Backtesting** - SMA/RSI/MACD/Bollinger plus custom DSL strategies (scripts,
-  named parameters), split-half and walk-forward optimizers, and OHLC realism:
-  next-open fills, stop-loss/take-profit/trailing/limit entries, commissions,
-  margin, borrow cost, gap-through fills and OCO brackets.
-- **Portfolio** - holdings and paper trades, corporate-action-aware FIFO P&L,
-  risk (VaR, correlation, beta, concentration), stress scenarios, dividend
-  income, tax lots plus India/US realized-gains reports, planner and shareable
-  read-only links.
-- **Alerts** - price/trailing, formula, strategy, OI and metric alerts with an
-  in-app notification center, outbound webhooks, Telegram and Web Push.
-- **Research** - screener with saved presets and CSV export, weekly digest with
-  snapshots, correlations, momentum leaderboards, compare, earnings calendar,
-  index options, seasonality, market breadth, peer comparison and segment
-  revenue.
-- **Platform** - accounts with TOTP two-factor auth and optional external
-  OIDC login/account linking, hashed API keys and per-key daily quotas,
-  workspaces/roles, hash-chained audit log, sandbox or live Stripe billing with
-  verified webhooks, durable background jobs, SSE live streaming plus optional
-  reconnecting real-time feeds with stale detection, PWA offline support,
-  Docker deployment, optional Postgres backend and Redis queue,
-  i18n/multi-currency and a JSON metrics endpoint.
+> **Use for research and learning.** Forecasts, options analytics, and backtests are estimates based on available data. They are not investment advice, guaranteed results, or instructions to trade. Yahoo Finance data may be delayed; simulated data is not real market data.
 
-Account data exports include only the account ID and username in their `user`
-field; internal session state and credentials are not exported.
+## What you can do
 
-## Stock project execution plan
-
-This roadmap starts with a dependable Indian-market workflow for NIFTY, BANKNIFTY, and options. Follow the order below; each phase depends on earlier data, interface, and safety work. Detailed tasks and acceptance criteria live in the linked issues.
-
-| Order | Issue | Phase outcome | Main owners |
-|---:|---|---|---|
-| 1 | [#188 - Confirm product scope and audit current features](https://github.com/GOPAL715/Stock-Market-Prediction/issues/188) | Agreed v1 users/markets, feature matrix, and five priority gaps | Sarath: finance/product; GOPAL715: engineering audit; both approve |
-| 2 | [#189 - Make market data provenance and freshness trustworthy](https://github.com/GOPAL715/Stock-Market-Prediction/issues/189) | Source, timestamp, freshness, fallback, validation, and provider health | GOPAL715: implementation; Sarath: data validation |
-| 3 | [#190 - Upgrade the chart workspace](https://github.com/GOPAL715/Stock-Market-Prediction/issues/190) | Reliable history/timeframes, interactions, drawings, indicators, layouts, replay, export | GOPAL715: implementation; Sarath: workflow review |
-| 4 | [#191 - Connect Indian market context to charts](https://github.com/GOPAL715/Stock-Market-Prediction/issues/191) | Options, VIX, breadth, sectors, events, futures, and portfolio context | Sarath: interpretation; GOPAL715: integration |
-| 5 | [#192 - Unify indicators, strategies, and backtesting](https://github.com/GOPAL715/Stock-Market-Prediction/issues/192) | Shared strategy logic across chart, screener, alerts, and realistic backtests | GOPAL715: implementation; Sarath: rules/examples |
-| 6 | [#193 - Improve multi-condition alerts and watchlist scanning](https://github.com/GOPAL715/Stock-Market-Prediction/issues/193) | Explainable, freshness-aware alerts and reusable watchlist scans | GOPAL715: implementation; Sarath: product review |
-| 7 | [#194 - Complete workspace isolation and production readiness](https://github.com/GOPAL715/Stock-Market-Prediction/issues/194) | Verified tenant boundaries, permissions, backup/restore, and operational readiness | GOPAL715: engineering/security; Sarath: data-boundary review |
-| 8 | [#195 - Add safe chart and strategy sharing](https://github.com/GOPAL715/Stock-Market-Prediction/issues/195) | Revocable chart/script sharing and a moderated path to public community features | Both |
-
-### Related NIFTY v1.0 implementation issues
-
-These existing issues remain focused implementation work. Link the relevant one in a PR; don't duplicate its tasks in a new ticket.
-
-- [#173 - Data reliability and Upstox intraday feed](https://github.com/GOPAL715/Stock-Market-Prediction/issues/173): supports Phase 2.
-- [#174 - Financial logic and regime engine](https://github.com/GOPAL715/Stock-Market-Prediction/issues/174): supports market-context and strategy work in Phases 4-5.
-- [#175 - Intraday prediction workflow and immutable snapshots](https://github.com/GOPAL715/Stock-Market-Prediction/issues/175) and [#176 - Live monitoring and outcome evaluation](https://github.com/GOPAL715/Stock-Market-Prediction/issues/176): support prediction and evaluation workflows in Phases 5-6.
-- [#177 - NIFTY dashboard UI](https://github.com/GOPAL715/Stock-Market-Prediction/issues/177): coordinates with the chart/context work in Phases 3-4.
-- [#178 - Historical validation (mandatory A/B gate)](https://github.com/GOPAL715/Stock-Market-Prediction/issues/178): applies to model/scoring changes in Phase 5.
-- [#179 - 20-day live paper audit](https://github.com/GOPAL715/Stock-Market-Prediction/issues/179): complete the live audit before publishing public performance claims.
-
-### How to execute the work
-
-1. Start with the earliest open issue whose dependencies are merged. Read its acceptance criteria and inspect the relevant code and tests.
-2. Claim the issue in GitHub and assign yourself. Sarath owns finance/product rules, reference examples, and market validation. GOPAL715 owns engineering implementation, tests, security, and deployment. Both review acceptance criteria.
-3. Create a branch from the latest main using codex/<issue>-<short-description>, for example codex/189-data-freshness.
-4. Keep each PR focused on one issue. If an issue is too large for one reviewable PR, split it into smaller issues before implementation.
-5. Add/update tests for the acceptance criteria. Inject fetchers/transports; tests must not call live market or broker APIs.
-6. Run the targeted tests, the fast CI gate, and python scripts/smoke.py. For JavaScript changes, verify the CI node --check step too.
-7. Open a PR with Closes #N, exact verification results, migration/risk notes, and reviewer request. The maintainer merges it; do not push directly to main.
-8. Don't start dependent work until its prerequisite PR is merged. Model changes require an origins-matched A/B experiment and recorded SHIP verdict before production behavior changes.
-9. Never place broker orders from tests or development changes. Preserve user data; database changes must be additive and idempotent.
+- **Explore markets:** search and filter a broad symbol universe, view quotes and histories, compare symbols, and follow market breadth and momentum.
+- **Review forecasts:** see 1, 7, 30, and 90-day forecast ranges, indicators, model accuracy, and interval calibration. Forecasts use a calibrated ensemble and are evaluated against historical outcomes.
+- **Research a symbol:** inspect interactive charts, fundamentals, financial statements, earnings, dividends, corporate actions, news, analyst data, options, and multi-timeframe trend signals.
+- **Track a portfolio:** record holdings, review P&L, allocation, risk, dividends, tax-lot buckets, diversification, and portfolio forecasts. Import broker holdings from CSV or XLSX.
+- **Screen and alert:** filter the universe using technical, forecast, fundamentals, earnings, and options fields. Save screener presets and configure price, indicator, forecast, options, and strategy alerts.
+- **Test strategies:** run built-in or custom strategies, compare with buy-and-hold, and use split-half or walk-forward optimization. OHLC execution supports limit entries, stops, targets, trailing stops, commissions, and slippage.
+- **Use options tools:** inspect equity and index chains, implied volatility, Greeks, open-interest changes, skew, term structure, and payoff scenarios.
+- **Keep your data:** user records and price caches are stored in SQLite. Scheduled backups, restore tools, CSV reports, and JSON import/export are available.
+- **Install or deploy:** the frontend includes PWA/offline support. Run the app directly or deploy with Docker Compose.
 
 ## Quick start
 
-```bash
-python -m venv .venv
-.venv\Scripts\activate          # Windows: .venv\Scripts\activate
-# source .venv/bin/activate     # macOS/Linux
-pip install -r requirements.txt
-python app.py                  # API on http://127.0.0.1:5000
-# The first start downloads prices before answering, which takes several minutes.
-# For an instant start with made-up prices, set STOCK_MARKET_MODE=simulated first.
+Requires Python 3.12. From the repository directory:
 
-# In a second terminal (Node.js 22 or later)
+### Windows PowerShell
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python app.py
+```
+
+### macOS or Linux
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python app.py
+```
+
+Open <http://127.0.0.1:5000> for the API. Run the frontend in a second terminal (Node.js 22 or later):
+
+```bash
 cd frontend
 npm install
-npm run dev                    # UI on http://localhost:5173
+npm run dev
 ```
 
-Fully offline:
+Open <http://localhost:5173> for the React interface. The command-line app uses `auto` market mode by default. For a fully offline run, set simulated mode:
+
+```bash
+# macOS/Linux
+STOCK_MARKET_MODE=simulated python app.py
+```
 
 ```powershell
-$env:STOCK_MARKET_MODE = "simulated"; python app.py
+# Windows PowerShell
+$env:STOCK_MARKET_MODE = "simulated"
+python app.py
 ```
 
-Browser smoke test (CI uses headless Chromium):
+The database file is created as `stock.db` on first run. Accounts are enabled by default; register at `/register` and then sign in. The first account claims existing pre-auth user data in that database. Price history and forecast backfill are shared, while watchlists, portfolios, alerts, and prediction logs are scoped to accounts.
 
-```powershell
-pip install -r requirements-test.txt
-python -m playwright install chromium
-python -m unittest tests.test_playwright_smoke
-```
+## Data sources and freshness
 
-The browser smoke suite also runs the offline PWA flow: a marked form is
-queued while offline, replayed after reconnect, and a deliberately divergent
-server snapshot is rejected and recorded as a conflict.
+| Source | What it provides | Notes |
+|---|---|---|
+| Yahoo Finance | Quotes/history and many fundamentals, earnings, dividend, and options datasets | No API key is required; data can be delayed or unavailable. Responses are cached locally. |
+| NSE/BSE bhavcopy | Official exchange end-of-day prices | Imported independently from Yahoo; can be run manually or by the scheduler. |
+| Simulated engine | Local prices for offline use and fallback | Treat these as generated values, not market prices. |
+| Connected broker | Read-only quotes, account data, candles, and supported option data | Requires your own broker entitlement and credentials; availability depends on broker and endpoint limits. |
 
-`docker compose up --build` is the one-command deployment (see below).
+Use `GET /api/health` to check application health and the current real/simulated data coverage. The app can serve cached history while it refreshes data in the background.
+
+## Upstox connection
+
+Upstox is an optional, read-only bring-your-own-token connection. This integration does not place orders.
+
+1. Create an app in [Upstox Developer Apps](https://upstox.com/developer/apps).
+2. Configure the app's redirect URI, for example `http://127.0.0.1:5000/api/brokers/upstox/callback` for local development.
+3. Set `STOCK_SECRET_KEY`, `UPSTOX_CLIENT_ID`, `UPSTOX_CLIENT_SECRET`, and `UPSTOX_REDIRECT_URI` in the server environment. Keep credentials out of source control.
+4. Open **Settings → Upstox**, connect, and complete Upstox's login. You can also save a manually generated access token there.
+5. Use **Test connection** to check the saved credentials. Reconnect when the access token expires.
+
+The app encrypts saved broker credentials using a key derived from `STOCK_SECRET_KEY`; use a stable, strong secret and protect it. Disconnecting removes the locally stored encrypted token and stops the local stream, but does not revoke the token at Upstox. WebSocket streaming is process-local, so use one application worker when streaming.
+
+The UI and API include supported broker quotes, candles, index option chains, profile/holdings/positions/orders, and market streaming. See the built-in API reference at `/api-docs` and the official [Upstox API documentation](https://upstox.com/developer/api-documentation/) for provider constraints. Yahoo and bhavcopy remain forecast inputs by default; adding broker observations to the model requires the project's documented accuracy experiment.
 
 ## Configuration
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `STOCK_SECRET_KEY` | dev value | Session signing + broker credential encryption. Required with `STOCK_HTTPS=1`; use a long random private value. |
-| `STOCK_HTTPS` | `0` | Set to `1` behind an HTTPS reverse proxy; enables Secure session cookies and HSTS. |
-| `STOCK_MARKET_MODE` | `simulated` (`auto` in Docker) | `simulated` / `auto` / `real` |
-| `STOCK_DB_PATH` | `stock.db` | SQLite database file |
-| `STOCK_DATABASE_URL` | unset | Optional Postgres URL (instead of SQLite) |
-| `STOCK_WORKER_THREADS` | `2` when live | Background job workers |
-| `STOCK_QUEUE_URL` | unset | Optional Redis URL for shared job queue + rate limits |
-| `STOCK_REPLICA_URL` | unset | Optional read-replica database URL |
-| `STOCK_BACKUP_DIR` | `backups` | Backup output directory |
-| `UPSTOX_CLIENT_ID` / `UPSTOX_CLIENT_SECRET` / `UPSTOX_REDIRECT_URI` | unset | Upstox OAuth (server-side only) |
-| `STOCK_OIDC_PROVIDERS` | unset | Comma-separated external OIDC login providers (e.g. `friends`); set `STOCK_OIDC_<NAME>_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET`, optional `_REDIRECT_URI` / `_DISCOVERY_URL` / `_SCOPES` |
-| `STOCK_OAUTH_AUTO_REGISTER` | `1` | Create a local account on first external OIDC login (`0` requires an existing linked account) |
-| `STOCK_BASE_URL` | `http://127.0.0.1:5000` | Address people open the web UI on, used to build default OAuth redirect URIs (for example `http://localhost:5173` in development) |
-| `STRIPE_SECRET_KEY` / `STRIPE_PRICE_PRO` / `STRIPE_WEBHOOK_SECRET` | unset | Live Stripe Checkout + Billing Portal and HMAC-verified, replay-guarded webhooks; unset keeps offline sandbox checkout |
-| `STOCK_FEED_WS_URL` / `STOCK_FEED_SYMBOLS` / `STOCK_FEED_STALE_S` | unset / `30` | Optional WebSocket real-time feed with exponential-backoff reconnect and stale-feed status via `/api/feed/status` |
+| `STOCK_MARKET_MODE` | `auto` in `python app.py`; `simulated` when imported as WSGI without an override | `simulated`, `auto`, or `real` data behavior |
+| `STOCK_DB_PATH` | `stock.db` | SQLite database location |
+| `STOCK_SECRET_KEY` | Development-only value | Flask session signing and broker credential encryption. Set a strong secret for deployment. |
+| `STOCK_WORKER_THREADS` | `2` when live workers are enabled | Background job worker count |
+| `STOCK_BACKUP_DIR` | `backups` | Backup destination |
+| `UPSTOX_CLIENT_ID` | unset | Optional Upstox app client ID |
+| `UPSTOX_CLIENT_SECRET` | unset | Optional Upstox app client secret |
+| `UPSTOX_REDIRECT_URI` | inferred from request | Optional exact OAuth callback URL |
 
-Checkout return URLs are set by the server; clients must not supply
-`success_url` or `cancel_url` when creating a checkout session. Configure the
-reverse proxy to reject untrusted Host headers because the server constructs
-return URLs from the request host.
+Additional settings are listed in [`.env.example`](.env.example) and [AGENTS.md](AGENTS.md). The current API surface is documented at `/api-docs`.
 
-The public job endpoint accepts `ping` and `screener_digest` only. Digest
-output is written to the server-configured `STOCK_DIGEST_DIR` (default
-`backups`); clients cannot choose a filesystem directory. Backup, warehouse,
-and delivery jobs remain available to trusted internal scheduling code.
+## Docker Compose
 
-More options (rate limits, CSRF, quotas, read replica, Redis queue, LLM
-narratives, exports, logging) are documented in [AGENTS.md](AGENTS.md) and
-`.env.example`. Copy `.env.example` to `.env` and replace the placeholders -
-`.env` is git-ignored and must never be committed. `docker compose` loads
-`.env` automatically; when running `python app.py` directly, set the same
-variables in your shell (the Python process does not read `.env` itself).
-
-Workspaces use a full data-boundary model with membership-based sharing. See
-[docs/workspaces.md](docs/workspaces.md) for the selected model and additive
-follow-up migrations. Until those migrations land, legacy user-owned records
-remain isolated by `user_id`.
-
-For multi-process workers, set `STOCK_QUEUE_URL=redis://...` and install the
-optional `redis` package. The CI workflow validates the queue adapter against a
-disposable Redis 7 service; SQLite and the in-memory queue remain the defaults.
-
-Without Redis, each process counts requests independently. Workers that share
-the same Redis queue URL and database share per-client, per-endpoint limits.
-A burst returns HTTP 429 with a `Retry-After` delay in seconds. If Redis is
-unreachable, this limiter allows requests until the connection recovers.
-
-## Docker
-
-The image is multi-stage, runs as the non-root `app` user with gunicorn, and
-persists data in a named volume with a healthcheck on `/api/health`.
+Docker Compose runs the production image with Gunicorn, a persistent named volume, and a health check. Set the required secret before starting:
 
 ```bash
-STOCK_SECRET_KEY=... docker compose up --build -d
-docker compose down            # data stays in the stock-data volume
-```
-
-Cold boot on an empty volume creates and migrates the database automatically;
-upgrades are additive and idempotent (`git pull && docker compose up --build -d`).
-CI also performs a disposable cold boot, waits for the container healthcheck,
-verifies `/api/health`, and removes the test volume afterward.
-Back up first with `docker compose exec stock-tracker python scripts/backup.py
---db /data/stock.db --outdir /data/backups` (add `--encrypt` with the secret set).
-
-### Production stack (Postgres + Redis)
-
-For a shared multi-user installation, use the production Compose profile. It
-starts the app with a Postgres 16 database, Redis 7 for the shared job queue
-and rate limiter, and persistent volumes for all three. The production profile
-defaults to secure cookies and HSTS; put an HTTPS reverse proxy in front of it
-before using it. For isolated HTTP testing only, set `STOCK_HTTPS=0` explicitly.
-
-```powershell
-$env:STOCK_SECRET_KEY = "<long random string>"
-$env:STOCK_DB_PASSWORD = "<strong database password>"
-docker compose -f docker-compose.prod.yml up --build -d
-```
-
-`docker-compose.prod.yml` sets `STOCK_DATABASE_URL` to the Compose Postgres
-service and `STOCK_QUEUE_URL` to Redis, waits for both healthchecks, and keeps
-`/api/health` probing the app. The schema is created and migrated on first
-connect. Stop with `docker compose -f docker-compose.prod.yml down` (named
-volumes keep the data). The default `docker-compose.yml` remains the
-single-node SQLite profile.
-
-### Monitoring
-
-`GET /metrics` returns JSON counters and timers, and `GET /metrics/prometheus`
-exposes the same registry in Prometheus text exposition format for scraping.
-Both are subject to the app's normal authentication settings. Structured JSON
-logs go to stderr (`STOCK_LOG_LEVEL`) and slow queries can be logged by shape
-with `STOCK_SLOW_QUERY_MS`; secrets are redacted from both.
-
-The durable `encrypted_backup` job creates a Fernet-encrypted database and a
-`.sha256` sidecar using `STOCK_SECRET_KEY`. Run a restore drill on a temporary
-database before restoring production data:
-
-```powershell
-python scripts/backup.py --db /data/stock.db --outdir /data/backups --encrypt
-python scripts/backup.py --db /tmp/restore.db --restore /data/backups/<file>.db.enc --encrypt
-python -c "import sqlite3; print(sqlite3.connect('/tmp/restore.db').execute('PRAGMA integrity_check').fetchone())"
-```
-
-### HTTPS reverse proxy
-
-Terminate TLS at a reverse proxy such as Nginx or Caddy and proxy the request
-to the container's HTTP listener on port 5000. Set `STOCK_HTTPS=1` in the
-Compose environment only after the proxy is serving HTTPS:
-
-```powershell
-$env:STOCK_SECRET_KEY = "replace-with-a-long-random-value"
-$env:STOCK_HTTPS = "1"
+export STOCK_SECRET_KEY="replace-with-a-long-random-secret"
 docker compose up --build -d
 ```
 
-The proxy should forward `Host` and `X-Forwarded-Proto: https` and redirect
-plain HTTP to HTTPS. With `STOCK_HTTPS=1`, the app marks its session cookie
-`Secure` and sends `Strict-Transport-Security: max-age=31536000;
-includeSubDomains`. Keep the setting at `0` for local HTTP development; HSTS
-must not be enabled on a hostname that is still expected to serve HTTP.
-When `STOCK_HTTPS=1`, startup rejects a missing, blank, or development-default
-`STOCK_SECRET_KEY`. Plain HTTP mode is for development and does not enforce
-this check.
-
-Flask responses send a strict `Content-Security-Policy` with no `unsafe-inline`
-or `unsafe-eval`. The frontend container sends its own policy
-(`frontend/docker/nginx.conf.template`), which allows only same-origin scripts;
-inline styles are allowed because the UI components need them.
-
-## Broker data (BYOK, read-only)
-
-Connect brokers in **Settings** with your own credentials; tokens are
-encrypted at rest and masked in every response. No broker orders are ever
-placed.
-
-Upstox additionally supports OAuth, historical/intraday candles, portfolio
-reads, option chains and an optional SDK WebSocket stream. Register an app in
-[Upstox Developer Apps](https://upstox.com/developer/apps), set the environment
-variables above, then use **Settings -> Upstox -> Connect**. Tokens expire at the
-next 03:30 IST; reconnect rather than assuming a refresh token. Disconnecting
-removes the local token and stops the stream (it does not revoke it on Upstox).
-
-| Feature | Use |
-|---|---|
-| Quote with depth/OHLC/OI | Stock page broker quote or `GET /api/broker-quote?provider=upstox&symbol=NIFTY` |
-| Historical / intraday candles | `GET /api/brokers/upstox/candles?symbol=NIFTY&interval=day&from=...&to=...` (`intraday=1` for today) |
-| Index option chain (prices, OI, IV, PCR, max pain) | Index options -> choose Upstox, or `GET /api/indices/NIFTY/options/chain?provider=upstox` |
-| Profile, holdings, positions, orders | `GET /api/brokers/upstox/{profile,holdings,positions,orders}` |
-| Live market feed | `POST /api/brokers/upstox/stream` with `{"symbols":["NIFTY"]}`, then `/api/stream` (DELETE to stop) |
-
-Yahoo/bhavcopy remain the default model inputs; using broker data in forecasts
-requires an origins-matched A/B experiment under [AGENTS.md](AGENTS.md).
-
-## Data and model notes
-
-Real history is cached in SQLite (`price_history`), refreshed in the
-background, and merged with bhavcopy EOD bars. Model changes only ship with a
-recorded A/B verdict from `scripts/ab_*.py`. Forecasts include their horizon,
-timestamp, data source and uncertainty, and are not guarantees. The
-`GET /api/health` endpoint reports real/simulated/cached symbol counts and a
-`readiness` object. Readiness checks the database connection and migration
-marker, writable database directory, and free disk space. Set
-`STOCK_MIN_FREE_BYTES` to change the 10 MiB disk threshold. Job workers drain
-accepted jobs when the process shuts down, then stop their threads.
-
-Every A/B script imports the shared `scripts/ab_common.py` evaluation contract:
-random-walk and momentum baselines, per-horizon calibration curves and Brier
-scores, plus fee/slippage-adjusted returns. The keep rule remains a win on at
-least 3 of 4 horizons with at least 2 points of aggregate improvement; each
-experiment records its SHIP or REJECT verdict in its module docstring.
-
-## Testing and quality gates
+On Windows PowerShell:
 
 ```powershell
-# targeted suite
-python -m unittest tests.test_backtest
-# fast CI gate (32 suites, see .github/workflows/tests.yml)
-python -m unittest tests.test_a11y tests.test_alerts tests.test_api_docs `
-  tests.test_api_keys tests.test_audit tests.test_auth tests.test_backtest `
-  tests.test_billing tests.test_brokerdata tests.test_compare tests.test_docker_config `
-  tests.test_feed tests.test_formula_alerts tests.test_import_export tests.test_jobs `
-  tests.test_market_status tests.test_mfa tests.test_notification_prefs `
-  tests.test_notifications tests.test_observability tests.test_oidc `
-  tests.test_paper_trades tests.test_planner tests.test_prediction tests.test_realdata `
-  tests.test_route_split tests.test_settings tests.test_strategy_alerts tests.test_stream `
-  tests.test_webhooks tests.test_webpush tests.test_workspace_data_model
-# end-to-end offline proof
+$env:STOCK_SECRET_KEY = "replace-with-a-long-random-secret"
+docker compose up --build -d
+```
+
+The service is available at <http://127.0.0.1:5000>. Compose stores the database and backups under `/data` in the `stock-data` volume. To stop the service while keeping its data, run `docker compose down`. Avoid deleting the volume unless you intend to remove the stored database and backups.
+
+Back up the database before upgrades or restores:
+
+```bash
+docker compose exec stock-tracker python scripts/backup.py --db /data/stock.db --outdir /data/backups
+```
+
+## API and pages
+
+The browser app is backed by a JSON API. The rendered reference is available at `/api-docs`, with the route inventory at `/api/docs.json`. Useful endpoints include:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/health` | Health and market-data coverage |
+| `GET /api/stocks` | Search and list symbols |
+| `GET /api/stocks/<symbol>/history?range=1Y` | Historical prices |
+| `GET /api/stocks/<symbol>/prediction?horizon=30` | Forecast details and indicators |
+| `GET /api/predictions?market=&horizon=` | Forecast table data |
+| `GET /api/screener?... ` | Screen symbols; supports CSV export |
+| `GET /api/portfolio` | Current account holdings and P&L |
+| `GET /api/portfolio/risk` | Portfolio risk analytics |
+| `GET /api/prediction-accuracy?market=&horizon=` | Forecast scoring |
+| `GET /api/stream` | Server-sent events for live updates |
+| `GET /api/docs.json` | API route inventory |
+| `GET /api-docs` | Rendered API documentation |
+
+The web interface includes market, symbol, portfolio, predictions, screener, alerts, notifications, accuracy, digest, options, layouts, learning, and data-quality pages. The React frontend runs separately in development and forwards `/api/*` requests to Flask. See [frontend/README.md](frontend/README.md) and [docs/FRONTEND-ARCHITECTURE.md](docs/FRONTEND-ARCHITECTURE.md) for frontend details.
+
+## Development and verification
+
+Install the project dependencies with `python -m pip install -r requirements.txt`. For production serving, install `requirements-prod.txt` as well. Run the app with `python app.py`.
+
+Run a focused test module and the offline smoke check:
+
+```bash
+python -m unittest tests.test_prediction
 python scripts/smoke.py
 ```
 
-CI also runs `ruff check .` (`.ruff.toml`), `mypy` (`mypy.ini`: typed foundation
-modules require full annotations; legacy modules are grandfathered for
-incremental migration), and the fast suite under `coverage` with a minimum
-threshold. The frontend is type-checked and built, then the Playwright suite
-runs against that build.
-The `postgres-parity` CI job starts a disposable Postgres 16 service, installs
-the optional `psycopg` driver, and runs `tests.test_db_backend` with
-`STOCK_TEST_DATABASE_URL`; SQLite remains the default local backend.
-The full suite is `python -m unittest discover -s tests` (slow suites are listed
-in AGENTS.md). Tests never hit the network - fetchers and transports are
-injected.
+The full test suite is available with `python -m unittest discover -s tests`. Some universe-wide suites take several minutes. See [AGENTS.md](AGENTS.md) for the fast CI gate, testing guidance, repository map, data and migration rules, and the required A/B process for model changes. See [CONTRIBUTING.md](CONTRIBUTING.md) for issue and pull request workflow, and [docs/ROADMAP-IMPROVEMENTS.md](docs/ROADMAP-IMPROVEMENTS.md) for planned work.
 
-## API
+## Project structure
 
-Every JSON route is available under both `/api/...` and the versioned
-`/api/v1/...` alias. The full, always-current inventory is at
-`GET /api/docs.json` and the rendered docs at `/api-docs`. Authentication is a
-session cookie or an `X-API-Key` header (keys are created on the Account page;
-each key has a daily quota with `429` + `Retry-After` when exhausted).
-
-Optional TOTP two-factor authentication is managed on the Account page or via
-`/api/account/mfa/setup`, `/enable` and `/disable`: the secret is stored
-encrypted with `STOCK_SECRET_KEY`, login requires a 6-digit authenticator code
-once enabled, and accepted codes cannot be replayed.
-
-Starters:
-
-| Endpoint | Description |
+| Path | Responsibility |
 |---|---|
-| `GET /api/health` | Liveness, mode and symbol counts |
-| `GET /api/stocks?q=&sort=&order=&market=` | All quotes (`market=ALL|US|IN`) |
-| `GET /api/stocks/<symbol>/prediction?horizon=30` | Full forecast payload |
-| `GET /api/stocks/<symbol>/history?range=1M` | Price series |
-| `GET /api/screener?...&format=csv` | Filtered stocks / CSV |
-| `GET /api/stream` | SSE live ticks and notifications |
+| `backend/` | Canonical Flask app, domain services, persistence, providers, and API route blueprints |
+| `app.py` | Stable WSGI and development entry point (`app:app`, `python app.py`) |
+| Root `*.py` and `web/` | Compatibility shims for older imports during migration |
+| `frontend/` | React, TypeScript, Vite, Tailwind, and shadcn/ui client |
+| `templates/`, `static/` | Existing Flask pages, styles, JavaScript, and PWA files |
+| `scripts/` | Smoke checks, backups, model experiments, and benchmarks |
+| `tests/` | Python contract, API, and offline behavior test suites |
 
-```bash
-curl -X POST localhost:5000/api/paper-trades -H "Content-Type: application/json" \
-     -d '{"symbol":"AAPL","side":"buy","qty":5,"price":195}'
-curl localhost:5000/api/paper-trades
-```
+## Project rules
 
-## Project layout
+- Keep database migrations additive and idempotent.
+- Never commit `stock.db`, `.env` files, backups, broker keys, or tokens.
+- Model and calibration changes require an origins-matched A/B experiment and a recorded verdict before production behavior changes.
+- Keep issue work scoped; follow the one issue, one pull request workflow.
 
-```text
-backend/          Canonical Flask app, domain services, persistence, providers,
-                  and backend.web route blueprints
-app.py            Stable WSGI/development entry point (app:app, python app.py)
-*.py              Thin compatibility shims for existing root-level imports
-web/              Compatibility shims for the former web.* route imports
-frontend/         React + TypeScript + Tailwind + shadcn/ui client
-tests/            Python contract, API, and offline behavior tests
-scripts/          Smoke checks, backup, A/B experiments, and benchmarks
-Dockerfile        Production image still serves app:app
-```
-
-The canonical Python implementation now lives under `backend/`. Root-level
-imports such as `from market import MarketEngine` and `from app import
-create_app` remain supported through compatibility shims, so existing scripts,
-tests, and the `app:app` WSGI deployment can migrate incrementally. New Python
-code should import from `backend` (for example, `from backend.market import
-MarketEngine`) and new route code should live in `backend/web/`. The root
-`web/` package exists only for compatibility.
-
-
-The React app is the main UI and covers every page. It runs separately from
-Flask and forwards `/api/*` to it. See [frontend/README.md](frontend/README.md)
-and [docs/FRONTEND-ARCHITECTURE.md](docs/FRONTEND-ARCHITECTURE.md). Flask on
-port 5000 serves only the API.
-
-## Contributing
-
-Read [AGENTS.md](AGENTS.md) first, then [CONTRIBUTING.md](CONTRIBUTING.md).
-Work is tracked in GitHub issues (tracker #38) and the improvement plan in
-[docs/ROADMAP-IMPROVEMENTS.md](docs/ROADMAP-IMPROVEMENTS.md). One issue, one
-focused PR; the maintainer merges and tags.
-
-> **Disclaimer:** market data may be delayed and the forecasting/backtesting
-> output is for education and research - not investment advice. Simulated
-> fallback prices are not real market data.
-
+Start with [AGENTS.md](AGENTS.md) before making code changes.
