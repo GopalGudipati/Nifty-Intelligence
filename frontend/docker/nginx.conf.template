@@ -1,0 +1,33 @@
+server {
+    listen 8080;
+    root /usr/share/nginx/html;
+    client_max_body_size 200m;  # database restore uploads
+
+    gzip on;
+    gzip_types application/javascript application/json text/css image/svg+xml;
+
+    # Repeated in /assets/ because add_header there replaces the inherited set.
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy same-origin always;
+
+    location ~ ^/(api|oauth|share)/ {
+        proxy_pass ${BACKEND_URL};
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Connection "";
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;       # live updates (server-sent events)
+        proxy_read_timeout 600s;   # first forecast run across all symbols is slow
+    }
+
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+        add_header X-Content-Type-Options nosniff always;
+    }
+
+    location / {
+        try_files $uri /index.html;
+    }
+}

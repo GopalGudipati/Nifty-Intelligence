@@ -7,8 +7,8 @@ and relevant tests for the work you are about to do.
 ## 1. Project mission
 
 This is a local-first stock tracker for US, India, crypto, forex, futures,
-indices, and ETFs. It uses Python 3.12, Flask, SQLite, vanilla JavaScript, and
-no frontend build step. It must run offline in simulated mode.
+indices, and ETFs. It uses Python 3.12, Flask and SQLite, with a React frontend
+in `frontend/`. It must run offline in simulated mode.
 
 The product combines delayed Yahoo Finance data, official NSE/BSE bhavcopy EOD
 data, and optional BYOK broker data from Zerodha, Upstox, Dhan, and Alpaca.
@@ -73,7 +73,8 @@ prescribed, use codex/<short-description>.
 | Persistence | db.py | Schema, migrations, Store methods, user scoping |
 | Background work | jobs.py | Durable jobs, inline test mode, worker handlers and progress |
 | Auth/security | auth.py, app.py | Sessions, API keys, rate limits, CSRF, audit, security headers |
-| Frontend | templates/, static/js/, static/css/ | Server-rendered pages and vanilla JS; no bundler |
+| Frontend | frontend/src/ | React, Tailwind and shadcn/ui; calls Flask through lib/api.ts only |
+| Previous UI | templates/, static/ | Server-rendered pages kept until retired; no new features |
 | Verification | tests/, scripts/smoke.py | Unit/API contracts and offline end-to-end proof |
 | Experiments | scripts/ab_*.py | Reproducible model experiments and verdicts |
 
@@ -217,8 +218,8 @@ Use python -m unittest discover -s tests only for a planned full/nightly run.
 
 ### Frontend
 
-- Edit templates and static files directly; there is no build step.
-- Reuse CSS variables and existing components.
+- Work in `frontend/`; run `npm run build` there before opening a PR.
+- Reuse the tokens in `src/styles/globals.css` and existing components.
 - Check narrow viewport behavior for UI changes.
 - Keep server-rendered data escaped; do not inject raw payloads into HTML.
 

@@ -50,9 +50,11 @@ jobs:
           tests.test_api_keys
           tests.test_audit
           tests.test_auth
+          tests.test_auth_api
           tests.test_backtest
           tests.test_billing
           tests.test_brokerdata
+          tests.test_cache_eviction
           tests.test_feed
           tests.test_compare
           tests.test_docker_config

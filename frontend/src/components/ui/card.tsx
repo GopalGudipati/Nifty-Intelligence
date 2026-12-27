@@ -1,20 +1,20 @@
-import type { HTMLAttributes } from "react";
+import * as React from "react";
+import { cn } from "@/lib/utils";
 
-type CardProps = HTMLAttributes<HTMLElement>;
+const Card = ({ className, ...props }: React.ComponentProps<"section">) => (
+  <section className={cn("flex min-w-0 flex-col gap-4 rounded-lg border bg-card py-5 text-card-foreground", className)} {...props} />
+);
+const CardHeader = ({ className, ...props }: React.ComponentProps<"div">) => (
+  <div className={cn("flex flex-col gap-1 px-5", className)} {...props} />
+);
+const CardTitle = ({ className, ...props }: React.ComponentProps<"h2">) => (
+  <h2 className={cn("text-base leading-tight font-semibold", className)} {...props} />
+);
+const CardDescription = ({ className, ...props }: React.ComponentProps<"p">) => (
+  <p className={cn("text-sm text-muted-foreground", className)} {...props} />
+);
+const CardContent = ({ className, ...props }: React.ComponentProps<"div">) => (
+  <div className={cn("min-w-0 px-5", className)} {...props} />
+);
 
-export function Card({ className = "", ...props }: CardProps) {
-  return <section className={`ui-card ${className}`.trim()} {...props} />;
-}
-
-export function CardHeader({ className = "", ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={`ui-card-header ${className}`.trim()} {...props} />;
-}
-
-export function CardTitle({ className = "", ...props }: HTMLAttributes<HTMLHeadingElement>) {
-  return <h2 className={`ui-card-title ${className}`.trim()} {...props} />;
-}
-
-export function CardContent({ className = "", ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={`ui-card-content ${className}`.trim()} {...props} />;
-}
-
+export { Card, CardContent, CardDescription, CardHeader, CardTitle };

@@ -12,6 +12,8 @@ import threading
 import time
 from datetime import date, datetime, timedelta
 
+from backend.perf import evict_oldest
+
 # symbol -> (company name, sector, currency, base price, daily volatility)
 UNIVERSE = {
     "AAPL": ("Apple Inc.", "Technology", "USD", 227.0, 0.016),
@@ -744,7 +746,7 @@ class MarketEngine:
             result = [((today - timedelta(days=n - 1 - i)).isoformat(), c)
                       for i, c in enumerate(closes)]
         if len(_DATED_CLOSES_CACHE) >= 4096:
-            _DATED_CLOSES_CACHE.pop(next(iter(_DATED_CLOSES_CACHE)))
+            evict_oldest(_DATED_CLOSES_CACHE)
         _DATED_CLOSES_CACHE[cache_key] = result
         return list(result)
 
@@ -807,7 +809,7 @@ class MarketEngine:
             else:
                 agg = (common, [], {}, sampled)
             if len(_BASKET_CACHE) >= 1024:
-                _BASKET_CACHE.pop(next(iter(_BASKET_CACHE)))
+                evict_oldest(_BASKET_CACHE)
             _BASKET_CACHE[agg_key] = agg
         common, sums, base, sampled = agg
         if len(common) < 340:  # prediction needs ~340 sessions minimum
@@ -842,7 +844,7 @@ class MarketEngine:
         dated = [(d, round(sum(maps[p][d] / base[p] for p in symbols)
                             / len(symbols) * 100, 4)) for d in common]
         if len(_BASKET_CACHE) >= 1024:
-            _BASKET_CACHE.pop(next(iter(_BASKET_CACHE)))
+            evict_oldest(_BASKET_CACHE)
         _BASKET_CACHE[cache_key] = dated
         return list(dated)
 

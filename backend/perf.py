@@ -22,7 +22,7 @@ class TTLCache:
     def set(self, key, val, now=None):
         t = time.monotonic() if now is None else float(now)
         if len(self._data) >= self.maxsize and key not in self._data:
-            self._data.pop(next(iter(self._data)))
+            evict_oldest(self._data)
         self._data[key] = (val, t + self.ttl_s)
 
     def invalidate(self, key=None):
@@ -42,3 +42,15 @@ def trim_payload(obj, fields):
         return obj
     return {k: obj[k] for k in fields if k in obj}
 
+
+def evict_oldest(cache):
+    """Drop the oldest entry of a dict cache shared between request threads.
+
+    Another thread may remove the same key, or resize the dict, between
+    finding the oldest key and popping it. Either way an entry is already
+    gone or the next insert will retry, so it must not fail the request.
+    """
+    try:
+        cache.pop(next(iter(cache)), None)
+    except (StopIteration, RuntimeError):
+        pass

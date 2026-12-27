@@ -1,60 +1,37 @@
 # Frontend and backend separation
 
-The migration is incremental so the existing Flask application remains usable
-while React screens are introduced.
-
-## Current boundaries
-
 ```text
-Stock-Market-Prediction/
-��� app.py, app_runtime.py, *.py   Flask app and market/domain modules
-��� web/                           Flask route blueprints and handlers
-��� templates/, static/            Existing production UI
-��� frontend/                      React + TypeScript + Vite migration surface
-    ��� src/
-        ��� components/            Feature UI and reusable UI primitives
-        ��� lib/api.ts             Typed calls to existing Flask APIs
-        ��� styles.css             Shared design tokens and responsive styles
+backend/                 Flask: JSON API, market data, forecasting, database
+frontend/                React UI
+  src/styles/            Styling: design tokens and base styles
+  src/components/ui/     shadcn/ui components
+  src/pages/             One file or folder per route
+app.py, *.py, web/       Import shims for existing scripts, tests and Gunicorn
+templates/, static/      Previous Flask-served UI, kept until it is retired
 ```
 
-The Flask API remains the source of backend behavior. The React development
-server forwards `/api/*` to Flask, so the browser uses same-origin API paths.
-The React app must distinguish API availability from market-data provenance and
-freshness. `/api/health` reports server mode and real/simulated symbol counts;
-it is not a per-quote freshness endpoint.
+React covers every page of the previous UI at the same addresses, plus
+`/nifty`. It uses the existing JSON endpoints. The only new ones are
+`/api/auth/session`, `/login`, `/register` and `/logout` (all under
+`/api/auth/`), which share their password, lockout and two-factor logic with
+the older form login.
 
-## Run both apps
+## Run
 
-Terminal 1, from the repository root:
+- Development: `python app.py`, then `npm run dev` in `frontend/`.
+  Open `http://localhost:5173`.
+- Containers: `docker compose up --build`. React is on port 8080 and forwards
+  API calls to Flask. Port 5000 still serves Flask directly.
 
-```powershell
-$env:STOCK_MARKET_MODE="simulated"
-python app.py
-```
+See [frontend/README.md](../frontend/README.md) for the structure and
+conventions.
 
-Terminal 2:
+## Retiring the previous UI
 
-```powershell
-cd frontend
-npm install
-npm run dev
-```
+Do this as its own reviewed change:
 
-Open `http://localhost:5173`. For a production frontend bundle, run
-`npm run build` in `frontend/`. The current Flask deployment and templates are
-unchanged by this phase.
-
-## Migration order
-
-1. Keep a typed frontend API module and reusable component/style boundaries.
-2. Move Python source into a `backend/` package in a focused PR, preserving a
-   root `app.py` compatibility entrypoint and existing test imports until each
-   caller is migrated.
-3. Migrate Flask-rendered pages to React one feature at a time, preserving API
-   routes, authentication, error handling, and data behavior.
-4. Change production serving only after all required pages, browser checks,
-   offline behavior, and deployment paths pass.
-5. Remove legacy templates/static UI only in a final separately reviewed step.
-
-No database schema or user data changes are part of the frontend migration.
-
+1. Delete `templates/`, `static/` and the page routes that call
+   `render_template`.
+2. Remove or port the tests that read those files (accessibility, offline,
+   touch, chart workspace and the Playwright smoke suite).
+3. Drop the `static/js` syntax check from CI and stop publishing port 5000.

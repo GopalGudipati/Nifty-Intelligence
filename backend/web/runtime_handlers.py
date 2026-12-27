@@ -454,7 +454,7 @@ def register_runtime_handlers(app, ctx):
         if request.path.startswith('/static/') or request.path in {'/sw.js', '/offline'}:
             return
         limiters = app.config['RATE_LIMITERS']
-        limiter = limiters['auth'] if request.path in {'/login', '/register'} else limiters['default']
+        limiter = limiters['auth'] if request.path in {'/login', '/register', '/api/auth/login', '/api/auth/register'} else limiters['default']
         key = f"{request.remote_addr or '?'}|{request.endpoint or request.path}"
         retry = limiter.retry_in(key)
         if not retry:
@@ -499,7 +499,7 @@ def register_runtime_handlers(app, ctx):
         if not ctx.auth_required:
             return
         path = request.path
-        if path in {'/login', '/register', '/logout', '/api/health', '/api/oauth/providers', '/api/billing/webhook', '/offline', '/sw.js'} or path.startswith(('/static/', '/oauth/')):
+        if path in {'/login', '/register', '/logout', '/api/health', '/api/oauth/providers', '/api/billing/webhook', '/offline', '/sw.js'} or path.startswith(('/static/', '/oauth/', '/api/auth/')):
             return
         if 'user_id' in session and (not getattr(g, 'user_id', None)):
             user = ctx.store.get_user(session['user_id'])
@@ -519,7 +519,7 @@ def register_runtime_handlers(app, ctx):
             return
         norm = path.replace('/api/v1/', '/api/', 1) if path.startswith('/api/v1/') else path
         if norm in {'/api/health', '/api/docs.json', '/api/i18n',
-                    '/api/billing/webhook'} or norm.startswith('/api/docs'):
+                    '/api/billing/webhook'} or norm.startswith(('/api/docs', '/api/auth/')):
             return
         if request.method in {'GET', 'HEAD', 'OPTIONS', 'TRACE'}:
             action = 'read'
@@ -1760,36 +1760,61 @@ def register_runtime_handlers(app, ctx):
 
     app.config['LOGIN_THROTTLE'] = login_throttle
 
-    @app.post('/login')
-    def login_submit():
-        username = (request.form.get('username') or '').strip()
-        password = request.form.get('password') or ''
-        nxt = _safe_next(request.form.get('next') or request.args.get('next'))
+    def _authenticate(username, password, code):
+        """Check credentials and start a session.
+
+        Shared by the HTML form and the JSON API so both get the same lockout,
+        MFA and audit behaviour. Returns (error, mfa_required, http_status);
+        a 200 status means the session has been started.
+        """
         throttle_key = (request.remote_addr or '?', username.lower())
         if login_throttle.locked(throttle_key):
-            return (render_template('login.html', error='Too many failed attempts — try again in a minute.', username=username, next=nxt), 429)
+            return ('Too many failed attempts — try again in a minute.', False, 429)
         user = ctx.store.get_user_by_name(username)
         if not user or not verify_password(password, user['password_hash']):
             login_throttle.record_failure(throttle_key)
-            return (render_template('login.html', error='Invalid username or password', username=username, next=nxt), 401)
+            return ('Invalid username or password', False, 401)
         mfa_state = ctx.store.user_mfa(user['id'])
         if mfa_state and mfa_state['enabled']:
-            code = (request.form.get('totp') or '').strip()
             if not code:
-                return (render_template('login.html', error=None, username=username, mfa_required=True, next=nxt), 401)
+                return (None, True, 401)
             secret = decrypt_totp_secret(mfa_state['secret_enc'], app.secret_key)
             step = verify_totp(secret, code, window=TOTP_WINDOW, last_step=mfa_state['last_step']) if secret else None
             if step is None:
                 login_throttle.record_failure(throttle_key)
-                return (render_template('login.html', error='Invalid authenticator code', username=username, mfa_required=True, next=nxt), 401)
+                return ('Invalid authenticator code', True, 401)
             ctx.store.record_user_mfa_step(user['id'], step)
             login_throttle.record_success(throttle_key)
             _start_session(user)
             audit('login', 'mfa')
-            return redirect(nxt)
+            return (None, False, 200)
         login_throttle.record_success(throttle_key)
         _start_session(user)
         audit('login')
+        return (None, False, 200)
+
+    def _create_account(username, password):
+        """Validate and create an account, returning an error message or None."""
+        if not re.fullmatch('[A-Za-z0-9_]{3,32}', username):
+            return 'Username must be 3–32 letters, digits or underscores'
+        if len(password) < 8:
+            return 'Password must be at least 8 characters'
+        if ctx.store.get_user_by_name(username):
+            return 'That username is taken'
+        uid = ctx.store.create_user(username, hash_password(password))
+        _start_session({'id': uid, 'username': username})
+        audit('register', username)
+        return None
+
+    @app.post('/login')
+    def login_submit():
+        username = (request.form.get('username') or '').strip()
+        nxt = _safe_next(request.form.get('next') or request.args.get('next'))
+        error, mfa_required, status = _authenticate(
+            username, request.form.get('password') or '',
+            (request.form.get('totp') or '').strip())
+        if status != 200:
+            return (render_template('login.html', error=error, username=username, mfa_required=mfa_required, next=nxt), status)
         return redirect(nxt)
 
     @app.get('/register')
@@ -1798,25 +1823,71 @@ def register_runtime_handlers(app, ctx):
 
     @app.post('/register')
     def register_submit():
-        username = (request.form.get('username') or '').strip()
-        password = request.form.get('password') or ''
-        if not re.fullmatch('[A-Za-z0-9_]{3,32}', username):
-            return (render_template('register.html', error='Username must be 3–32 letters, digits or underscores'), 400)
-        if len(password) < 8:
-            return (render_template('register.html', error='Password must be at least 8 characters'), 400)
-        if ctx.store.get_user_by_name(username):
-            return (render_template('register.html', error='That username is taken'), 400)
-        uid = ctx.store.create_user(username, hash_password(password))
-        _start_session({'id': uid, 'username': username})
-        audit('register', username)
+        error = _create_account((request.form.get('username') or '').strip(),
+                                request.form.get('password') or '')
+        if error:
+            return (render_template('register.html', error=error), 400)
         return redirect('/')
 
-    @app.get('/logout')
-    def logout():
+    def _end_session():
         audit('logout')
         _stop_upstox_stream(current_user_id())
         session.clear()
+
+    @app.get('/logout')
+    def logout():
+        _end_session()
         return redirect(url_for('login_page'))
+
+    def _session_payload():
+        """Session state for the React client, including its CSRF token."""
+        user = None
+        if 'user_id' in session:
+            row = ctx.store.get_user(session['user_id'])
+            if row and session.get('sv') == row['session_version']:
+                user = {'id': row['id'], 'username': session.get('username')}
+            else:
+                session.clear()
+        if not session.get('csrf_token'):
+            session['csrf_token'] = new_csrf_token()
+        return {'authenticated': user is not None or not ctx.auth_required,
+                'user': user, 'csrf_token': session['csrf_token'],
+                'oauth_providers': sorted(ctx._oidc_clients)}
+
+    def _json_credentials():
+        data = request.get_json(silent=True)
+        data = data if isinstance(data, dict) else {}
+        return (str(data.get('username') or '').strip(),
+                str(data.get('password') or ''),
+                str(data.get('totp') or '').strip())
+
+    @app.get('/api/auth/session')
+    def api_auth_session():
+        resp = jsonify(_session_payload())
+        resp.headers['Cache-Control'] = 'no-store'
+        return resp
+
+    @app.post('/api/auth/login')
+    def api_auth_login():
+        error, mfa_required, status = _authenticate(*_json_credentials())
+        if status != 200:
+            return (jsonify(error=error or 'Authenticator code required',
+                            mfa_required=mfa_required), status)
+        return jsonify(_session_payload())
+
+    @app.post('/api/auth/register')
+    def api_auth_register():
+        username, password, _ = _json_credentials()
+        error = _create_account(username, password)
+        if error:
+            return (jsonify(error=error), 400)
+        return (jsonify(_session_payload()), 201)
+
+    @app.post('/api/auth/logout')
+    def api_auth_logout():
+        if 'user_id' in session:
+            _end_session()
+        return jsonify(_session_payload())
 
     @app.get('/api/health')
     def health():

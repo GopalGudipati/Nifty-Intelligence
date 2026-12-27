@@ -1,18 +1,26 @@
-import type { HTMLAttributes } from "react";
+import { cva, type VariantProps } from "class-variance-authority";
+import * as React from "react";
+import { cn } from "@/lib/utils";
 
-type BadgeVariant = "default" | "secondary" | "outline" | "success" | "warning";
+const badgeVariants = cva(
+  "inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-medium",
+  {
+    variants: {
+      variant: {
+        default: "border-transparent bg-primary text-primary-foreground",
+        secondary: "border-transparent bg-secondary text-secondary-foreground",
+        outline: "text-muted-foreground",
+        up: "border-up/30 text-up",
+        down: "border-down/30 text-down",
+        warning: "border-warning/30 text-warning",
+      },
+    },
+    defaultVariants: { variant: "default" },
+  },
+);
 
-interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
-  variant?: BadgeVariant;
+function Badge({ className, variant, ...props }: React.ComponentProps<"span"> & VariantProps<typeof badgeVariants>) {
+  return <span className={cn(badgeVariants({ variant }), className)} {...props} />;
 }
 
-export function Badge({
-  className = "",
-  variant = "default",
-  ...props
-}: BadgeProps) {
-  return (
-    <span className={`ui-badge ui-badge-${variant} ${className}`.trim()} {...props} />
-  );
-}
-
+export { Badge, badgeVariants };

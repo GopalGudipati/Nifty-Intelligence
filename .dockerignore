@@ -6,3 +6,4 @@ stock.db-*
 backups/
 .git/
 .env
+frontend/
