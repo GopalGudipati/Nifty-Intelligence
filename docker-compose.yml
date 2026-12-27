@@ -21,11 +21,13 @@ services:
       - stock-data:/data
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/health', timeout=3)"]
+      # Cold auto starts fetch the full universe before answering; allow
+      # minutes of start-up grace instead of failing the probe.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/health', timeout=30)"]
       interval: 30s
-      timeout: 5s
-      start_period: 20s
-      retries: 3
+      timeout: 35s
+      start_period: 300s
+      retries: 5
 
   # React UI. Serves the built app and forwards /api to Flask.
   frontend:
