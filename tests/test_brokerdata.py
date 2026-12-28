@@ -224,7 +224,7 @@ class TestBrokerEndpoints(unittest.TestCase):
         self.assertEqual(self.client.put("/api/broker-credentials", json={
             "provider": "nope", "api_key": "x"}).status_code, 400)
         self.assertEqual(self.client.delete(
-            "/api/broker-credentials/zerodha").status_code, 200)
+            "/api/broker-credentials/upstox").status_code, 200)
         self.assertFalse(self.client.get(
             "/api/broker-quote?symbol=AAPL").get_json()["configured"])
 
