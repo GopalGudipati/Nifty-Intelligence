@@ -6,7 +6,7 @@ from datetime import date, timedelta
 
 from app import create_app
 from market import MarketEngine
-from realdata import PriceCache, yahoo_symbol
+from realdata import PriceCache
 
 
 def fake_rows(start_price, n=400):

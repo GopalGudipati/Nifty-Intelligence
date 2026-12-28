@@ -114,29 +114,10 @@ class ProviderBehaviourTests(unittest.TestCase):
         self.assertEqual(called["sc"], {"AAPL": "USD"})
         self.assertEqual(len(data["AAPL"]), 4)
 
-    def test_bhavcopy_uses_realdata_eod_helpers(self):
-        import realdata
-
-        nse = {"RELIANCE": {"date": None, "open": 1.0, "high": 2.0,
-                            "low": 0.5, "close": 1.5, "volume": 10}}
-        bse = {}
-        with mock.patch.object(realdata, "fetch_bhavcopy_nse",
-                               return_value=nse) as fnse, \
-                mock.patch.object(realdata, "fetch_bhavcopy_bse",
-                                  return_value=bse):
-            p = UpstoxProvider(date_iso="2026-12-16", opener=lambda url: b"")
-            data = p.fetch_daily({"RELIANCE": "INR"})
-        fnse.assert_called_once()
-        self.assertEqual(data["RELIANCE"][0]["date"], "2026-12-16")
-        self.assertEqual(data["RELIANCE"][0]["close"], 1.5)
-
     def test_empty_source_raises_provider_error_on_quote(self):
         p = UpstoxProvider(daily_fetcher=lambda sc, period="2y": {})
         with self.assertRaises(ProviderError):
             p.fetch_quote("AAPL")
-        p2 = UpstoxProvider(rows={})
-        with self.assertRaises(ProviderError):
-            p2.fetch_quote("AAPL")
 
     def test_priority_ordering(self):
         class P(DataProvider):
@@ -261,15 +242,12 @@ class ProviderBehaviourTests(unittest.TestCase):
             self.assertIn("bad_ep", "\n".join(cm.output))
         self.assertIn("via_entry", reg.names())
 
-    def test_builtin_registry_has_both_reference_plugins_ordered(self):
+    def test_builtin_registry_has_upstox_plugin(self):
         reg = discover_providers(entry_points=False, extra_modules=[])
         names = reg.names()
-        self.assertIn("yahoo", names)
-        self.assertIn("bhavcopy", names)
-        self.assertLess(names.index("yahoo"), names.index("bhavcopy"))
-        self.assertEqual(reg.get("yahoo").priority, 10)
-        self.assertEqual(reg.get("bhavcopy").priority, 20)
-        self.assertIs(get_registry(refresh=True).get("yahoo").name, "yahoo")
+        self.assertIn("upstox", names)
+        self.assertEqual(reg.get("upstox").priority, 10)
+        self.assertIs(get_registry(refresh=True).get("upstox").name, "upstox")
         reset_registry()
 
     def test_broken_plugin_cannot_break_app_startup(self):
