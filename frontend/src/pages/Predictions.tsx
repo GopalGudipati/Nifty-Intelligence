@@ -23,7 +23,7 @@ export default function Predictions() {
           { head: "Now", cell: (r) => money(r.price, r.currency) }, { head: "Predicted", cell: (r) => money(r.predicted_price, r.currency) }, { head: "Change", cell: (r) => <Change value={r.change_pct} /> },
           { head: "Vs sector", cell: (r) => <Change value={r.sector_relative_change_pct} /> }, { head: "80% range", cell: (r) => `${money(r.low, r.currency)} – ${money(r.high, r.currency)}` },
           { head: "Signal", cell: (r) => <Signal value={r.signal} /> }, { head: "Confidence", cell: (r) => r.confidence }, { head: "Past accuracy", cell: (r) => pct(r.directional_accuracy_pct) },
-          { head: "ATM IV", cell: (r) => pct(r.atm_iv_pct) }, { head: "Source", cell: (r) => r.real ? "Yahoo" : "Simulated" },
+          { head: "ATM IV", cell: (r) => pct(r.atm_iv_pct) }, { head: "Source", cell: (r) => r.real ? "Upstox" : "Simulated" },
         ]} />}</Async>
       </Section>
     </Page>

@@ -9,11 +9,10 @@ from datetime import date, timedelta
 from unittest import mock
 
 from providers import (
-    BhavcopyProvider,
     DataProvider,
     ProviderError,
     ProviderRegistry,
-    YahooProvider,
+    UpstoxProvider,
     discover_providers,
     get_registry,
     reset_registry,

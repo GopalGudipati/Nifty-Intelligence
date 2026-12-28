@@ -101,9 +101,8 @@ def resolve_upstox_key(symbol, creds, currency="INR", transport=None):
 
 
 
-PROVIDERS = ("zerodha", "upstox", "dhan", "alpaca")
-DEFAULT_TEST_SYMBOL = {"zerodha": "RELIANCE", "upstox": "RELIANCE",
-                       "dhan": "RELIANCE", "alpaca": "AAPL"}
+PROVIDERS = ("upstox",)
+DEFAULT_TEST_SYMBOL = {"upstox": "RELIANCE"}
 
 
 def upstox_authorization_url(client_id, redirect_uri, state):

@@ -24,7 +24,7 @@ from ab_common import evaluation_contract  # noqa: E402
 AB_EVALUATION = evaluation_contract()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import yfinance as yf  # noqa: E402
+# Note: yfinance was removed; live earnings fetch is no longer available.
 
 from market import MarketEngine  # noqa: E402
 from prediction import HORIZONS, predict_symbol  # noqa: E402

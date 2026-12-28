@@ -3,7 +3,7 @@ import unittest
 
 from app import create_app
 from market import MarketEngine
-from realdata import INDEX_OPTIONS, yahoo_symbol
+from realdata import INDEX_OPTIONS
 
 
 def fake_options(symbol_currency):
@@ -39,9 +39,7 @@ class TestIndexOptions(unittest.TestCase):
                                  start_live=False, auth_required=False,
                                  options_chain_fetcher=fake_index_chain).test_client()
 
-    def test_yahoo_mapping(self):
-        self.assertEqual(yahoo_symbol("NIFTY", "INR"), "^NSEI")
-        self.assertEqual(yahoo_symbol("SPX", "USD"), "^GSPC")
+    def test_index_options_defined(self):
         self.assertIn("BANKNIFTY", INDEX_OPTIONS)
 
     def test_index_chain_endpoint(self):

@@ -78,9 +78,7 @@ def _normalise_segments(raw):
 def fetch_segments(symbol_currency):
     """Best-effort {symbol: [{name, revenue, share_pct}]} from Yahoo's
     segment revenue breakdown. Symbols/providers without segments are omitted."""
-    import yfinance as yf  # lazy: only needed when refreshing
-
-    from backend.realdata import yahoo_symbol
+    return {}
 
     out = {}
     for symbol, currency in (symbol_currency or {}).items():
@@ -130,9 +128,7 @@ PEER_COMPARISON_FIELDS = (
 def fetch_fundamentals(symbol_currency):
     """{symbol: currency} -> {symbol: {market_cap, pe_ratio, dividend_yield}}.
     Symbols that fail are simply absent from the result."""
-    import yfinance as yf  # lazy: only needed when refreshing
-
-    from backend.realdata import yahoo_symbol
+    return {}
 
     out = {}
     for symbol, currency in symbol_currency.items():
@@ -224,9 +220,7 @@ def _fetch_statements(symbol_currency, income_attr="financials",
     """Statement rows via Yahoo ticker attributes (annual or quarterly).
     {symbol: currency} -> {symbol: [{date, revenue, net_income, total_debt,
     cash, equity}]} ascending by fiscal date."""
-    import yfinance as yf  # lazy
-
-    from backend.realdata import yahoo_symbol
+    return {}
 
     def _num(v):
         try:
@@ -330,9 +324,7 @@ def fetch_insider_transactions(symbol_currency):
     insider_transactions schema varies by version/market).
     {symbol: currency} -> {symbol: [{date, insider, shares, value,
     transaction}]} latest first, cap 20."""
-    import yfinance as yf  # lazy
-
-    from backend.realdata import yahoo_symbol
+    return {}
 
     out = {}
     for symbol, currency in symbol_currency.items():
@@ -363,9 +355,7 @@ def fetch_institutional_holders(symbol_currency):
     """Top institutional holders via Yahoo (best-effort).
     {symbol: currency} -> {symbol: [{holder, shares, pct_out, value,
     date_reported}]} largest first, cap 15."""
-    import yfinance as yf  # lazy
-
-    from backend.realdata import yahoo_symbol
+    return {}
 
     out = {}
     for symbol, currency in symbol_currency.items():
@@ -545,9 +535,7 @@ def sentiment_score(text):
 def fetch_news(symbol_currency):
     """{symbol: currency} -> {symbol: [ {title, publisher, link, published_at,
     summary, sentiment} ]} (latest 8)."""
-    import yfinance as yf  # lazy
-
-    from backend.realdata import yahoo_symbol
+    return {}
 
     out = {}
     for symbol, currency in symbol_currency.items():
@@ -591,9 +579,7 @@ def fetch_options_summary(symbol_currency):
     {symbol: currency} -> {symbol: {expiry, atm_strike, straddle_mid,
     implied_move_pct, atm_iv_pct, put_call_oi_ratio, term_structure,
     current_price}}."""
-    import yfinance as yf  # lazy
-
-    from backend.realdata import yahoo_symbol
+    return {}
 
     out = {}
     for symbol, currency in symbol_currency.items():
@@ -734,9 +720,7 @@ def fetch_options_chain(symbol_currency, expiry=None):
     """Full (near-ATM) call/put chains for the nearest expiry (or given).
     {symbol: currency} -> {symbol: {expiry, expiries, current_price,
     calls: [...], puts: [...]}} with strikes within �15% of spot."""
-    import yfinance as yf  # lazy
-
-    from backend.realdata import yahoo_symbol
+    return {}
 
     out = {}
     for symbol, currency in symbol_currency.items():
@@ -793,9 +777,7 @@ def fetch_options_chain(symbol_currency, expiry=None):
 
 def fetch_earnings(symbol_currency):
     """{symbol: currency} -> {symbol: {next_earnings_date, eps_estimate}}."""
-    import yfinance as yf  # lazy: only needed when refreshing
-
-    from backend.realdata import yahoo_symbol
+    return {}
 
     today = date.today()
     out = {}
@@ -845,9 +827,7 @@ def fetch_earnings(symbol_currency):
 
 def fetch_dividends(symbol_currency):
     """{symbol: currency} -> {symbol: {ex_date, payment_date, dividend_rate}}."""
-    import yfinance as yf  # lazy: only needed when refreshing
-
-    from backend.realdata import yahoo_symbol
+    return {}
 
     def _iso(v):
         if v is None:
@@ -877,9 +857,7 @@ def fetch_corporate_actions(symbol_currency):
     """{symbol: currency} -> {symbol: {dividends: [{date, amount}],
     splits: [{date, ratio}]}} - full paid-dividend and split history
     from Yahoo (ascending by date). Symbols with neither are absent."""
-    import yfinance as yf  # lazy: only needed when refreshing
-
-    from backend.realdata import yahoo_symbol
+    return {}
 
     def _series(frame):
         rows = []
@@ -915,9 +893,7 @@ def fetch_corporate_actions(symbol_currency):
 
 def fetch_earnings_history(symbol_currency):
     """{symbol: currency} -> {symbol: [all earnings dates ISO, ascending]}."""
-    import yfinance as yf  # lazy: only needed when refreshing
-
-    from backend.realdata import yahoo_symbol
+    return {}
 
     out = {}
     for symbol, currency in symbol_currency.items():
@@ -938,9 +914,7 @@ def fetch_earnings_surprises(symbol_currency):
     """{symbol: currency} -> {symbol: [{date, surprise_pct, eps_actual,
     eps_estimate}]} from Yahoo's earnings_dates frame (past events only
     carry surprises; future rows have NaN actuals and are skipped)."""
-    import yfinance as yf  # lazy
-
-    from backend.realdata import yahoo_symbol
+    return {}
 
     def _num(v):
         try:

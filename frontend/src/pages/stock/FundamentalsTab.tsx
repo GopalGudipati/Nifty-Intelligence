@@ -43,7 +43,7 @@ export function FundamentalsTab({ symbol, currency }: { symbol: string; currency
           ["Analyst target", money(d.target_mean, currency), d.target_upside_pct != null && signed(d.target_upside_pct, "%")], ["Analyst rating (1 to 5)", d.recommendation_mean, !!d.analyst_count && `${d.analyst_count} analysts`],
           d.return_on_equity_pct != null && ["Return on equity", pct(d.return_on_equity_pct)], d.debt_to_equity != null && ["Debt/equity", d.debt_to_equity], d.revenue_growth_pct != null && ["Revenue growth", <Change value={d.revenue_growth_pct} />],
           d.gross_margin_pct != null && ["Gross margin", pct(d.gross_margin_pct)], d.operating_margin_pct != null && ["Operating margin", pct(d.operating_margin_pct)], d.profit_margin_pct != null && ["Profit margin", pct(d.profit_margin_pct)], d.industry && ["Industry", d.industry]]} />
-        <Muted>{d.cached ? `Fetched ${dateTime(d.fetched_at)}.` : "Not fetched yet. Refresh to load from Yahoo Finance."}</Muted>
+        <Muted>{d.cached ? `Fetched ${dateTime(d.fetched_at)}.` : "Not fetched yet. Cached fundamentals will appear here when available."}</Muted>
       </>}</Async>
     </Section>
     <Section title="Financial statements" actions={<Action run={refetch("financials")}>Refresh</Action>}>

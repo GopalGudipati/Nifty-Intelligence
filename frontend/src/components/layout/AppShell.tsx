@@ -116,7 +116,7 @@ export function AppShell() {
         <Suspense fallback={<Skeleton className="h-64 w-full" />}><Outlet /></Suspense>
       </main>
       <footer className="mx-auto max-w-7xl px-4 pb-8 text-xs text-muted-foreground lg:px-6">
-        US and India prices via Yahoo Finance (delayed) when available, simulated otherwise. Not investment advice.
+        India market prices via Upstox API when connected, simulated otherwise. Not investment advice.
       </footer>
       <SymbolList />
     </div>

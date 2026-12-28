@@ -39,7 +39,7 @@ def freshness_state(source, source_timestamp=None, *, received_at=None,
         return "stale", age
     if "eod" in source_text or "bhav" in source_text:
         return "eod", age
-    if "delay" in source_text or "yahoo" in source_text:
+    if "delay" in source_text:
         return "delayed", age
     return "live", age
 

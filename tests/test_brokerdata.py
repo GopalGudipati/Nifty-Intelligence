@@ -192,7 +192,7 @@ class TestBrokerEndpoints(unittest.TestCase):
         self.db_path = f.name
 
         def fake_fetch(provider, symbol, creds, currency="INR"):
-            if not creds.get("api_key") and provider == "zerodha":
+            if not creds.get("api_key") and provider == "upstox":
                 raise BrokerError("missing api_key")
             return {"symbol": symbol, "provider": provider, "price": 123.45}
 
@@ -204,22 +204,22 @@ class TestBrokerEndpoints(unittest.TestCase):
         notcfg = self.client.get("/api/broker-quote?symbol=AAPL").get_json()
         self.assertFalse(notcfg["configured"])
         res = self.client.put("/api/broker-credentials", json={
-            "provider": "zerodha", "api_key": "my-api-key-12345",
+            "provider": "upstox", "api_key": "my-api-key-12345",
             "access_token": "tok-xyz"})
         self.assertEqual(res.status_code, 200, res.get_data(as_text=True)[:200])
         rows = self.client.get("/api/broker-credentials").get_json()
-        zr = next(r for r in rows if r["provider"] == "zerodha")
+        zr = next(r for r in rows if r["provider"] == "upstox")
         self.assertTrue(zr["configured"])
         self.assertNotIn("my-api-key", str(zr))  # masked only
         # Stored ciphertext does not contain the plaintext secret.
         from db import Store
-        stored = Store(self.db_path).broker_cred(0, "zerodha")
+        stored = Store(self.db_path).broker_cred(0, "upstox")
         self.assertNotIn("my-api-key", stored["api_key_enc"])
         q = self.client.get("/api/broker-quote?symbol=AAPL").get_json()
         self.assertTrue(q["configured"])
         self.assertEqual(q["price"], 123.45)
         t = self.client.post("/api/broker-credentials/test",
-                             json={"provider": "zerodha", "symbol": "AAPL"}).get_json()
+                             json={"provider": "upstox", "symbol": "AAPL"}).get_json()
         self.assertTrue(t["ok"])
         self.assertEqual(self.client.put("/api/broker-credentials", json={
             "provider": "nope", "api_key": "x"}).status_code, 400)
