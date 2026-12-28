@@ -38,12 +38,6 @@ class TestRealMode(unittest.TestCase):
     def setUp(self):
         self.market = MarketEngine(mode="auto", fetcher=fake_fetcher)
 
-    def test_yahoo_symbol_mapping(self):
-        self.assertEqual(yahoo_symbol("RELIANCE", "INR"), "RELIANCE.NS")
-        self.assertEqual(yahoo_symbol("AAPL", "USD"), "AAPL")
-        # TATAMOTORS.NS was delisted in the demerger; PV arm trades as TMPV.NS
-        self.assertEqual(yahoo_symbol("TATAMOTORS", "INR"), "TMPV.NS")
-
     def test_rows_from_frame_adjusts_ohlc(self):
         import pandas as pd
 
@@ -154,7 +148,7 @@ class TestRealMode(unittest.TestCase):
         q = self.market.get("RELIANCE")
         self.assertTrue(q["real"])
         self.assertEqual(q["country"], "IN")
-        self.assertIn("Yahoo", q["data_source"])
+        self.assertIn("Upstox", q["data_source"])
         expected = fake_rows(3000.0)[-1]["close"]
         self.assertEqual(q["price"], expected)
 
@@ -207,39 +201,6 @@ class TestRealMode(unittest.TestCase):
         # Simulated engine ignores intraday fetcher (78 synthetic bars).
         sim = MarketEngine(intraday_fetcher=fake_intraday)
         self.assertEqual(len(sim.ohlc("AAPL", "1D")), 78)
-
-    def test_fetch_intraday_requests_prepost(self):
-        import sys
-        import types
-        from unittest.mock import patch
-
-        import pandas as pd
-
-        seen = {}
-
-        class FakeTicker:
-            def __init__(self, ticker):
-                self.ticker = ticker
-
-            def history(self, **kwargs):
-                seen.update(kwargs)
-                idx = pd.to_datetime(["2026-12-11 09:00", "2026-12-11 09:30",
-                                      "2026-12-11 16:00", "2026-12-11 19:55"])
-                return pd.DataFrame(
-                    {"Open": [1, 2, 3, 4], "High": [1, 2, 3, 4],
-                     "Low": [1, 2, 3, 4], "Close": [1, 2, 3, 4],
-                     "Volume": [10, 10, 10, 10]}, index=idx)
-
-        fake_yf = types.SimpleNamespace(Ticker=FakeTicker)
-        from realdata import fetch_intraday
-
-        with patch.dict(sys.modules, {"yfinance": fake_yf}):
-            out = fetch_intraday({"AAPL": "USD"})
-        self.assertTrue(seen.get("prepost"))
-        self.assertEqual(seen.get("interval"), "5m")
-        rows = out["AAPL"]
-        self.assertEqual(rows[0]["date"], "2026-12-11T09:00:00")  # pre-market bar kept
-        self.assertEqual(rows[-1]["date"], "2026-12-11T19:55:00")  # post-market kept
 
     def test_fetcher_failure_in_auto_mode_falls_back(self):
         def boom(_):
