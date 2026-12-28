@@ -88,19 +88,11 @@ class _ContractMixin:
         self.assertGreater(quote["price"], 0)
 
 
-class YahooProviderTests(_ContractMixin, unittest.TestCase):
+class UpstoxProviderTests(_ContractMixin, unittest.TestCase):
     def make_provider(self):
-        return YahooProvider(daily_fetcher=lambda sc, period="2y": {
+        return UpstoxProvider(daily_fetcher=lambda sc, period="2y": {
             "AAPL": _rows(195.0, 10),
             "RELIANCE": _rows(2900.0, 10),
-        })
-
-
-class BhavcopyProviderTests(_ContractMixin, unittest.TestCase):
-    def make_provider(self):
-        return BhavcopyProvider(rows={
-            "AAPL": _rows(50.0, 5),
-            "RELIANCE": _rows(2900.0, 5),
         })
 
 
@@ -116,7 +108,7 @@ class ProviderBehaviourTests(unittest.TestCase):
             return {"AAPL": _rows(100.0, 4)}
 
         with mock.patch.object(realdata, "fetch_all_daily", fake):
-            p = YahooProvider()
+            p = UpstoxProvider()
             data = p.fetch_daily({"AAPL": "USD"}, period="1mo")
         self.assertEqual(called["period"], "1mo")
         self.assertEqual(called["sc"], {"AAPL": "USD"})
@@ -132,17 +124,17 @@ class ProviderBehaviourTests(unittest.TestCase):
                                return_value=nse) as fnse, \
                 mock.patch.object(realdata, "fetch_bhavcopy_bse",
                                   return_value=bse):
-            p = BhavcopyProvider(date_iso="2026-12-16", opener=lambda url: b"")
+            p = UpstoxProvider(date_iso="2026-12-16", opener=lambda url: b"")
             data = p.fetch_daily({"RELIANCE": "INR"})
         fnse.assert_called_once()
         self.assertEqual(data["RELIANCE"][0]["date"], "2026-12-16")
         self.assertEqual(data["RELIANCE"][0]["close"], 1.5)
 
     def test_empty_source_raises_provider_error_on_quote(self):
-        p = YahooProvider(daily_fetcher=lambda sc, period="2y": {})
+        p = UpstoxProvider(daily_fetcher=lambda sc, period="2y": {})
         with self.assertRaises(ProviderError):
             p.fetch_quote("AAPL")
-        p2 = BhavcopyProvider(rows={})
+        p2 = UpstoxProvider(rows={})
         with self.assertRaises(ProviderError):
             p2.fetch_quote("AAPL")
 

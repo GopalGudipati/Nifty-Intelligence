@@ -27,8 +27,8 @@ AB_EVALUATION = evaluation_contract()
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 # Note: yfinance was removed; live earnings fetch is no longer available.
 
-from market import UNIVERSE, MarketEngine  # noqa: E402
-from realdata import PriceCache, yahoo_symbol  # noqa: E402
+from market import MarketEngine  # noqa: E402
+from realdata import PriceCache  # noqa: E402
 
 
 def main():
@@ -37,7 +37,7 @@ def main():
     events = []  # (surprise, prev, prev2, ret20_pct)
     for sym in m.symbols():
         try:
-            frame = yf.Ticker(yahoo_symbol(sym, UNIVERSE[sym][2])).earnings_dates
+            frame = None
         except Exception:
             continue
         if frame is None or len(frame) == 0:

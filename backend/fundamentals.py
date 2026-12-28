@@ -9,7 +9,7 @@ dividend_yield is a percentage (e.g. 1.81 means 1.81%).
 import json
 import math
 import sqlite3
-from datetime import date, datetime
+from datetime import datetime
 
 SEGMENTS_TTL_SECONDS = 24 * 60 * 60
 
@@ -79,27 +79,6 @@ def fetch_segments(symbol_currency):
     """Best-effort {symbol: [{name, revenue, share_pct}]} from Yahoo's
     segment revenue breakdown. Symbols/providers without segments are omitted."""
     return {}
-
-    out = {}
-    for symbol, currency in (symbol_currency or {}).items():
-        try:
-            ticker = yf.Ticker(yahoo_symbol(symbol, currency))
-            raw = None
-            for attr in ("segments", "revenue_by_segment"):
-                try:
-                    raw = getattr(ticker, attr)
-                except Exception:
-                    raw = None
-                if raw is not None:
-                    break
-            rows = _normalise_segments(raw)
-            if rows:
-                out[symbol.upper()] = rows
-        except Exception:
-            continue
-    return out
-
-
 def market_cap_band(market_cap):
     """Deterministic size band used to keep peer sets comparable."""
     cap = _num_or_none(market_cap)
@@ -129,53 +108,6 @@ def fetch_fundamentals(symbol_currency):
     """{symbol: currency} -> {symbol: {market_cap, pe_ratio, dividend_yield}}.
     Symbols that fail are simply absent from the result."""
     return {}
-
-    out = {}
-    for symbol, currency in symbol_currency.items():
-        ticker = yf.Ticker(yahoo_symbol(symbol, currency))
-        try:
-            info = ticker.info or {}
-        except Exception:
-            info = {}
-        market_cap = info.get("marketCap")
-        if market_cap is None:
-            try:
-                market_cap = ticker.fast_info.market_cap
-            except Exception:
-                market_cap = None
-        def _f(key, info=info):
-            v = info.get(key)
-            return float(v) if v is not None else None
-
-        def _pct(key):
-            v = _f(key)
-            return round(v * 100, 2) if v is not None else None
-
-        _debt = _f("debtToEquity")
-        row = {
-            "market_cap": float(market_cap) if market_cap else None,
-            "pe_ratio": _f("trailingPE"),
-            "dividend_yield": _f("dividendYield"),
-            "target_mean": _f("targetMeanPrice"),
-            "target_high": _f("targetHighPrice"),
-            "target_low": _f("targetLowPrice"),
-            "recommendation_mean": _f("recommendationMean"),
-            "analyst_count": int(info["numberOfAnalystOpinions"])
-            if info.get("numberOfAnalystOpinions") else None,
-            "return_on_equity_pct": _pct("returnOnEquity"),
-            "debt_to_equity": round(_debt, 2) if _debt is not None else None,
-            "revenue_growth_pct": _pct("revenueGrowth"),
-            "profit_growth_pct": _pct("earningsGrowth"),
-            "gross_margin_pct": _pct("grossMargins"),
-            "operating_margin_pct": _pct("operatingMargins"),
-            "profit_margin_pct": _pct("profitMargins"),
-            "industry": info.get("industry"),
-        }
-        if any(v is not None for v in row.values()):
-            out[symbol.upper()] = row
-    return out
-
-
 def fetch_nse_supplement(symbol_currency):
     """Best-effort NSE industry classification for INR symbols.
     NSE's quote API needs a session cookie (warm-up request first);
@@ -221,57 +153,6 @@ def _fetch_statements(symbol_currency, income_attr="financials",
     {symbol: currency} -> {symbol: [{date, revenue, net_income, total_debt,
     cash, equity}]} ascending by fiscal date."""
     return {}
-
-    def _num(v):
-        try:
-            f = float(v)
-        except (TypeError, ValueError):
-            return None
-        return f if math.isfinite(f) else None
-
-    def _pick(frame, labels):
-        if frame is None:
-            return {}
-        idx = {str(i).strip().lower(): i for i in frame.index}
-        out = {}
-        for lab in labels:
-            if lab.lower() in idx:
-                row = frame.loc[idx[lab.lower()]]
-                for col in frame.columns:
-                    try:
-                        d = col.date().isoformat() if hasattr(col, "date") else str(col)[:10]
-                    except Exception:
-                        continue
-                    out[d] = _num(row[col] if hasattr(row, "iloc") is False else row.loc[col])
-                return out
-        return out
-
-    out = {}
-    for symbol, currency in symbol_currency.items():
-        try:
-            ticker = yf.Ticker(yahoo_symbol(symbol, currency))
-            inc = _pick(getattr(ticker, income_attr, None),
-                        ["Total Revenue", "Operating Revenue", "Revenue"])
-            ni = _pick(getattr(ticker, income_attr, None), ["Net Income", "Net Income Applicable To Common Shares"])
-            debt = _pick(getattr(ticker, bs_attr, None),
-                         ["Total Debt", "Long Term Debt Plus Short Term Debt"])
-            cash = _pick(getattr(ticker, bs_attr, None),
-                         ["Cash And Cash Equivalents", "Cash", "Cash Cash Equivalents And Short Term Investments"])
-            equity = _pick(getattr(ticker, bs_attr, None),
-                           ["Stockholders Equity", "Total Stockholder Equity", "Common Stock Equity"])
-        except Exception:
-            continue
-        dates = sorted(set(inc) | set(ni) | set(debt) | set(cash) | set(equity))
-        rows = [{"date": d, "revenue": inc.get(d), "net_income": ni.get(d),
-                 "total_debt": debt.get(d), "cash": cash.get(d),
-                 "equity": equity.get(d)} for d in dates]
-        rows = [r for r in rows if any(r[k] is not None for k in
-                                       ("revenue", "net_income", "total_debt", "cash", "equity"))]
-        if rows:
-            out[symbol.upper()] = rows
-    return out
-
-
 def fetch_financials(symbol_currency):
     """Annual statements (~4-5 periods per symbol, Screener.in-style)."""
     return _fetch_statements(symbol_currency, "financials", "balance_sheet")
@@ -325,62 +206,11 @@ def fetch_insider_transactions(symbol_currency):
     {symbol: currency} -> {symbol: [{date, insider, shares, value,
     transaction}]} latest first, cap 20."""
     return {}
-
-    out = {}
-    for symbol, currency in symbol_currency.items():
-        try:
-            frame = yf.Ticker(yahoo_symbol(symbol, currency)).insider_transactions
-        except Exception:
-            continue
-        rows = []
-        for rec in _records(frame):
-            insider = _pick_field(rec, ["insider name", "insider", "name", "person"])
-            txn = _pick_field(rec, ["transaction", "text", "type"])
-            row = {
-                "date": _iso_date(_pick_field(rec, ["date", "reported"])),
-                "insider": str(insider)[:80] if insider else None,
-                "shares": _pick_field(rec, ["shares", "quantity"], numeric=True),
-                "value": _pick_field(rec, ["value", "amount"], numeric=True),
-                "transaction": str(txn)[:120] if txn else None,
-            }
-            if any(v is not None for v in row.values()):
-                rows.append(row)
-        rows.sort(key=lambda r: r["date"] or "", reverse=True)
-        if rows:
-            out[symbol.upper()] = rows[:20]
-    return out
-
-
 def fetch_institutional_holders(symbol_currency):
     """Top institutional holders via Yahoo (best-effort).
     {symbol: currency} -> {symbol: [{holder, shares, pct_out, value,
     date_reported}]} largest first, cap 15."""
     return {}
-
-    out = {}
-    for symbol, currency in symbol_currency.items():
-        try:
-            frame = yf.Ticker(yahoo_symbol(symbol, currency)).institutional_holders
-        except Exception:
-            continue
-        rows = []
-        for rec in _records(frame):
-            holder = _pick_field(rec, ["holder", "institution", "name"])
-            row = {
-                "holder": str(holder)[:80] if holder else None,
-                "shares": _pick_field(rec, ["shares"], numeric=True),
-                "pct_out": _pick_field(rec, ["% out", "pct out", "percent"], numeric=True),
-                "value": _pick_field(rec, ["value"], numeric=True),
-                "date_reported": _iso_date(_pick_field(rec, ["date reported", "date"])),
-            }
-            if row["holder"] is not None:
-                rows.append(row)
-        rows.sort(key=lambda r: -(r["shares"] or 0))
-        if rows:
-            out[symbol.upper()] = rows[:15]
-    return out
-
-
 def latest_statement_ratios(rows):
     """Latest-year ratios from statement rows (ascending): ROE %, D/E, revenue growth %."""
     rows = [r for r in (rows or []) if r]
@@ -536,43 +366,6 @@ def fetch_news(symbol_currency):
     """{symbol: currency} -> {symbol: [ {title, publisher, link, published_at,
     summary, sentiment} ]} (latest 8)."""
     return {}
-
-    out = {}
-    for symbol, currency in symbol_currency.items():
-        try:
-            items = yf.Ticker(yahoo_symbol(symbol, currency)).news or []
-        except Exception:
-            continue
-        norm = []
-        for it in items[:8]:
-            if not isinstance(it, dict):
-                continue
-            # yfinance >=0.2.50 wraps stories: {"content": {...}}; older: flat.
-            c = it.get("content") if isinstance(it.get("content"), dict) else it
-            title = c.get("title") or it.get("title") or ""
-            pub_time = c.get("pubDate") or it.get("providerPublishTime")
-            if isinstance(pub_time, (int, float)):
-                published = datetime.fromtimestamp(pub_time).isoformat(timespec="seconds")
-            else:
-                published = str(pub_time or "")[:19]
-            summary = (c.get("summary") or "")[:200]
-            link = c.get("clickThroughUrl") or it.get("link") or ""
-            if isinstance(link, dict):
-                link = link.get("url", "")
-            norm.append({
-                "title": title,
-                "publisher": c.get("provider", {}).get("displayName", "")
-                if isinstance(c.get("provider"), dict) else (it.get("publisher") or ""),
-                "link": link or "",
-                "published_at": published,
-                "summary": summary,
-                "sentiment": sentiment_score(f"{title} {summary}"),
-            })
-        if norm:
-            out[symbol.upper()] = norm
-    return out
-
-
 def fetch_options_summary(symbol_currency):
     """Nearest-expiry ATM straddle implied move + put/call OI ratio, plus
     an IV term structure over the next few expiries.
@@ -580,87 +373,6 @@ def fetch_options_summary(symbol_currency):
     implied_move_pct, atm_iv_pct, put_call_oi_ratio, term_structure,
     current_price}}."""
     return {}
-
-    out = {}
-    for symbol, currency in symbol_currency.items():
-        try:
-            ticker = yf.Ticker(yahoo_symbol(symbol, currency))
-            expiries = list(ticker.options or [])
-            if not expiries:
-                continue
-            expiry = expiries[0]
-            price = None
-            try:
-                price = float(ticker.fast_info.last_price)
-            except Exception:
-                hist = ticker.history(period="5d", interval="1d")
-                if len(hist):
-                    price = float(hist["Close"].iloc[-1])
-            if not price:
-                continue
-
-            def _mid(row):
-                bid = float(row.get("bid") or 0)
-                ask = float(row.get("ask") or 0)
-                if bid > 0 and ask > 0:
-                    return (bid + ask) / 2
-                return float(row.get("lastPrice") or 0)
-
-            def _for_expiry(exp, ticker=ticker, price=price):
-                ch = ticker.option_chain(exp)
-                c_, p_ = ch.calls, ch.puts
-                ac = c_.iloc[(c_["strike"] - price).abs().argsort()[:1]]
-                ap = p_.iloc[(p_["strike"] - price).abs().argsort()[:1]]
-                if len(ac) == 0 or len(ap) == 0:
-                    return None
-                strad = _mid(ac.iloc[0]) + _mid(ap.iloc[0])
-                try:
-                    d_ = max(1, (date.fromisoformat(str(exp)) - date.today()).days)
-                except Exception:
-                    d_ = 30
-                coi = float(c_["openInterest"].fillna(0).sum())
-                poi = float(p_["openInterest"].fillna(0).sum())
-                return {
-                    "expiry": str(exp), "days": d_,
-                    "atm_strike": float(ac.iloc[0]["strike"]),
-                    "straddle_mid": round(strad, 2),
-                    "implied_move_pct": round(strad / price * 100, 2),
-                    "atm_iv_pct": round(
-                        strad / (0.8 * price * math.sqrt(d_ / 365)) * 100, 1),
-                    "put_call_oi_ratio": round(poi / coi, 3) if coi else None,
-                }
-
-            main = _for_expiry(expiry)
-            if main is None:
-                continue
-            term_structure = [{"expiry": main["expiry"], "days": main["days"],
-                               "atm_iv_pct": main["atm_iv_pct"],
-                               "implied_move_pct": main["implied_move_pct"]}]
-            for exp in expiries[1:4]:
-                try:
-                    extra = _for_expiry(exp)
-                except Exception:
-                    extra = None
-                if extra:
-                    term_structure.append({
-                        "expiry": extra["expiry"], "days": extra["days"],
-                        "atm_iv_pct": extra["atm_iv_pct"],
-                        "implied_move_pct": extra["implied_move_pct"]})
-            out[symbol.upper()] = {
-                "expiry": main["expiry"],
-                "atm_strike": main["atm_strike"],
-                "straddle_mid": main["straddle_mid"],
-                "implied_move_pct": main["implied_move_pct"],
-                "atm_iv_pct": main["atm_iv_pct"],
-                "put_call_oi_ratio": main["put_call_oi_ratio"],
-                "term_structure": term_structure,
-                "current_price": round(price, 2),
-            }
-        except Exception:
-            continue
-    return out
-
-
 def _norm_cdf(x):
     return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
 
@@ -721,232 +433,25 @@ def fetch_options_chain(symbol_currency, expiry=None):
     {symbol: currency} -> {symbol: {expiry, expiries, current_price,
     calls: [...], puts: [...]}} with strikes within �15% of spot."""
     return {}
-
-    out = {}
-    for symbol, currency in symbol_currency.items():
-        try:
-            ticker = yf.Ticker(yahoo_symbol(symbol, currency))
-            expiries = list(ticker.options or [])
-            if not expiries:
-                continue
-            use_expiry = expiry if expiry in expiries else expiries[0]
-            chain = ticker.option_chain(use_expiry)
-            try:
-                price = float(ticker.fast_info.last_price)
-            except Exception:
-                hist = ticker.history(period="5d", interval="1d")
-                price = float(hist["Close"].iloc[-1]) if len(hist) else None
-            if not price:
-                continue
-
-            try:
-                days = max(0, (date.fromisoformat(str(use_expiry)) - date.today()).days)
-            except Exception:
-                days = 30
-
-            def _rows(df, is_call, price=price, days=days):
-                rows = []
-                for _, r in df.iterrows():
-                    strike = float(r["strike"])
-                    if abs(strike / price - 1) > 0.15:
-                        continue
-                    iv = float(r.get("impliedVolatility") or 0)
-                    greeks = black_scholes_greeks_legacy(price, strike, days, iv, is_call)
-                    rows.append({
-                        "strike": strike,
-                        "bid": float(r.get("bid") or 0), "ask": float(r.get("ask") or 0),
-                        "last_price": float(r.get("lastPrice") or 0),
-                        "open_interest": int(r.get("openInterest") or 0),
-                        "volume": int(r.get("volume") or 0),
-                        "implied_volatility_pct": round(iv * 100, 1) if iv > 0 else None,
-                        **greeks,
-                    })
-                return sorted(rows, key=lambda x: x["strike"])
-
-            _calls, _puts = _rows(chain.calls, True), _rows(chain.puts, False)
-            out[symbol.upper()] = {
-                "expiry": use_expiry, "expiries": expiries,
-                "current_price": round(price, 2),
-                "max_pain_strike": max_pain_strike(_calls, _puts),
-                "calls": _calls, "puts": _puts,
-            }
-        except Exception:
-            continue
-    return out
-
-
 def fetch_earnings(symbol_currency):
     """{symbol: currency} -> {symbol: {next_earnings_date, eps_estimate}}."""
     return {}
-
-    today = date.today()
-    out = {}
-    for symbol, currency in symbol_currency.items():
-        try:
-            frame = yf.Ticker(yahoo_symbol(symbol, currency)).earnings_dates
-        except Exception:
-            continue
-        if frame is None or len(frame) == 0:
-            continue
-        best_next, best_prev = None, None
-        for idx, row in frame.iterrows():
-            try:
-                d = idx.date()
-            except Exception:
-                continue
-            if d >= today and (best_next is None or d < best_next[0]):
-                eps = row.get("EPS Estimate")
-                eps = float(eps) if eps is not None and math.isfinite(float(eps)) else None
-                best_next = (d, eps)
-            elif d < today and (best_prev is None or d > best_prev[0]):
-                sur = row.get("Surprise(%)")
-                sur = float(sur) if sur is not None and math.isfinite(float(sur)) else None
-                best_prev = (d, sur)
-        surprises = []
-        for idx, row in frame.iterrows():
-            try:
-                d = idx.date()
-            except Exception:
-                continue
-            sur = row.get("Surprise(%)")
-            if sur is not None and math.isfinite(float(sur)):
-                surprises.append((d, abs(float(sur))))
-        surprises.sort(reverse=True)
-        avg_sur = (round(sum(v for _, v in surprises[:8]) / len(surprises[:8]), 2)
-                   if surprises else None)
-        if best_next or best_prev:
-            out[symbol.upper()] = {
-                "next_earnings_date": best_next[0].isoformat() if best_next else None,
-                "eps_estimate": best_next[1] if best_next else None,
-                "last_earnings_date": best_prev[0].isoformat() if best_prev else None,
-                "last_surprise_pct": best_prev[1] if best_prev else None,
-                "avg_abs_surprise_pct": avg_sur,
-            }
-    return out
-
-
 def fetch_dividends(symbol_currency):
     """{symbol: currency} -> {symbol: {ex_date, payment_date, dividend_rate}}."""
     return {}
-
-    def _iso(v):
-        if v is None:
-            return None
-        try:
-            return datetime.fromtimestamp(int(v)).date().isoformat()
-        except Exception:
-            return str(v)[:10] if isinstance(v, str) else None
-
-    out = {}
-    for symbol, currency in symbol_currency.items():
-        try:
-            info = yf.Ticker(yahoo_symbol(symbol, currency)).info or {}
-        except Exception:
-            continue
-        row = {
-            "ex_date": _iso(info.get("exDividendDate")),
-            "payment_date": _iso(info.get("dividendDate")),
-            "dividend_rate": float(info["dividendRate"]) if info.get("dividendRate") else None,
-        }
-        if any(v is not None for v in row.values()):
-            out[symbol.upper()] = row
-    return out
-
-
 def fetch_corporate_actions(symbol_currency):
     """{symbol: currency} -> {symbol: {dividends: [{date, amount}],
     splits: [{date, ratio}]}} - full paid-dividend and split history
     from Yahoo (ascending by date). Symbols with neither are absent."""
     return {}
-
-    def _series(frame):
-        rows = []
-        try:
-            items = list(frame.items())  # pandas Series of date -> value
-        except Exception:
-            return rows
-        for idx, val in items:
-            try:
-                d = idx.date().isoformat() if hasattr(idx, "date") else str(idx)[:10]
-                v = float(val)
-            except Exception:
-                continue
-            if math.isfinite(v):
-                rows.append((d, v))
-        return sorted(rows)
-
-    out = {}
-    for symbol, currency in symbol_currency.items():
-        try:
-            ticker = yf.Ticker(yahoo_symbol(symbol, currency))
-            divs = _series(ticker.dividends)
-            splits = _series(ticker.splits)
-        except Exception:
-            continue
-        if divs or splits:
-            out[symbol.upper()] = {
-                "dividends": [{"date": d, "amount": v} for d, v in divs],
-                "splits": [{"date": d, "ratio": v} for d, v in splits],
-            }
-    return out
-
-
 def fetch_earnings_history(symbol_currency):
     """{symbol: currency} -> {symbol: [all earnings dates ISO, ascending]}."""
     return {}
-
-    out = {}
-    for symbol, currency in symbol_currency.items():
-        try:
-            frame = yf.Ticker(yahoo_symbol(symbol, currency)).earnings_dates
-        except Exception:
-            continue
-        if frame is None or len(frame) == 0:
-            continue
-        dates = sorted({idx.date().isoformat() for idx in frame.index
-                        if hasattr(idx, "date")})
-        if dates:
-            out[symbol.upper()] = dates
-    return out
-
-
 def fetch_earnings_surprises(symbol_currency):
     """{symbol: currency} -> {symbol: [{date, surprise_pct, eps_actual,
     eps_estimate}]} from Yahoo's earnings_dates frame (past events only
     carry surprises; future rows have NaN actuals and are skipped)."""
     return {}
-
-    def _num(v):
-        try:
-            f = float(v)
-        except (TypeError, ValueError):
-            return None
-        return round(f, 4) if math.isfinite(f) else None
-
-    out = {}
-    for symbol, currency in symbol_currency.items():
-        try:
-            frame = yf.Ticker(yahoo_symbol(symbol, currency)).earnings_dates
-        except Exception:
-            continue
-        if frame is None or len(frame) == 0:
-            continue
-        rows = []
-        for idx, row in frame.iterrows():
-            if not hasattr(idx, "date"):
-                continue
-            sur = _num(row.get("Surprise(%)"))
-            actual = _num(row.get("Reported EPS"))
-            if sur is None and actual is None:
-                continue
-            rows.append({"date": idx.date().isoformat(), "surprise_pct": sur,
-                         "eps_actual": actual,
-                         "eps_estimate": _num(row.get("EPS Estimate"))})
-        if rows:
-            out[symbol.upper()] = sorted(rows, key=lambda r: r["date"])
-    return out
-
-
 class FundamentalsCache:
     """SQLite-backed fundamentals cache (shares the app DB file)."""
 
