@@ -58,7 +58,7 @@ export default function Nifty() {
         ]} />
       )}</Async>
       <Section title="Price" actions={<>
-        <Segmented label="Range" options={["1D", "1M", "6M", "1Y", "5Y"]} value={range} onValue={setRange} />
+        <Segmented label="Range" options={["1D", "1W", "1M", "6M", "1Y", "5Y"]} value={range} onValue={setRange} />
         <Segmented label="Chart type" options={[["candles", "Candles"], ["line", "Line"]]} value={type} onValue={setType} />
       </>}>
         <Async q={history} rows={8}>{() => <PriceChart symbol="NIFTY" series={series} type={type} lines={lines} onHover={setBar} />}</Async>
