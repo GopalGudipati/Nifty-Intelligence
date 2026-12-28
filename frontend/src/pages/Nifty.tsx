@@ -17,7 +17,7 @@ export default function Nifty() {
   const [type, setType] = useState("candles");
   const [bar, setBar] = useState<Bar | null>(null);
   const quote = useApi("/api/stocks/NIFTY", { every: 10_000 });
-  const history = useApi(`/api/stocks/NIFTY/history?range=${range}&format=ohlc&agg=day`, { keep: true });
+  const history = useApi(`/api/stocks/NIFTY/history?range=${range}&format=ohlc&agg=${range === "1D" ? "intraday" : "day"}`, { keep: true });
   const [predData, setPredData] = useState<Json | null>(null);
   const [predLoading, setPredLoading] = useState(false);
   const [predError, setPredError] = useState<string | null>(null);
@@ -58,7 +58,7 @@ export default function Nifty() {
         ]} />
       )}</Async>
       <Section title="Price" actions={<>
-        <Segmented label="Range" options={["1M", "6M", "1Y", "5Y"]} value={range} onValue={setRange} />
+        <Segmented label="Range" options={["1D", "1M", "6M", "1Y", "5Y"]} value={range} onValue={setRange} />
         <Segmented label="Chart type" options={[["candles", "Candles"], ["line", "Line"]]} value={type} onValue={setType} />
       </>}>
         <Async q={history} rows={8}>{() => <PriceChart symbol="NIFTY" series={series} type={type} lines={lines} onHover={setBar} />}</Async>
