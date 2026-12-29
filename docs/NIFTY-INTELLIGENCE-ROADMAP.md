@@ -3,6 +3,8 @@
 This document is the step-by-step execution plan for building **NIFTY Intelligence v1.0** on top of this repository.
 Follow the phases **in order**, one issue per branch and one focused PR per issue.
 
+> Historical implementation roadmap. The active upgrade plan is [NIFTY-UPGRADE-ROADMAP.md](NIFTY-UPGRADE-ROADMAP.md) (epic #231), and the existing #179 audit is its final gate. Earlier closed issues do not prove real-data accuracy.
+
 ---
 
 ## Non-Negotiable Rules
