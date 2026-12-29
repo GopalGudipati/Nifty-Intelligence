@@ -234,6 +234,8 @@ The project is co-developed for personal research:
 
 ### Next work, in order
 
+The active execution plan is the [seven-phase Upstox-only upgrade roadmap](docs/NIFTY-UPGRADE-ROADMAP.md), tracked in [#231](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/231). Start with #232; #179 is the final shadow audit, not an immediate next step. The priority summary below describes the same remaining gaps.
+
 | Priority | Deliverable | Evidence required |
 |---|---|---|
 | P0 | Wire and validate Upstox data ingestion | Real candles, timestamps, staleness/synchronization, no-signal behavior |
