@@ -55,6 +55,11 @@ jobs:
           tests.test_jobs
           tests.test_market_status
           tests.test_mfa
+          tests.test_nifty_feed
+          tests.test_nifty_candles
+          tests.test_nifty_logic
+          tests.test_nifty_workflow
+          tests.test_nifty_evaluation
           tests.test_notification_prefs
           tests.test_notifications
           tests.test_observability

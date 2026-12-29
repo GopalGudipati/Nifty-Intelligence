@@ -5,7 +5,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from db import Store
-from nifty_feed import NIFTY_SPOT_INSTRUMENT, NiftyFeedError, validate_nifty_observation
+from nifty_feed import (
+    NIFTY_SPOT_INSTRUMENT,
+    NiftyFeedError,
+    validate_nifty_live_inputs,
+    validate_nifty_observation,
+)
 
 
 class TestNiftyFeed(unittest.TestCase):
@@ -60,6 +65,55 @@ class TestNiftyFeed(unittest.TestCase):
                 max_stale_seconds=15,
                 now=now,
             )
+
+    def test_observation_rejects_bad_price_or_clock(self):
+        now = datetime(2026, 12, 25, 4, 30, 10, tzinfo=UTC)
+        valid = {
+            "instrument": NIFTY_SPOT_INSTRUMENT, "price": 25850,
+            "source_ts": "2026-12-25T04:30:02Z", "receive_ts": "2026-12-25T04:30:03Z",
+            "source": "upstox",
+        }
+        for change in (
+            {"price": float("nan")}, {"price": float("inf")}, {"price": True},
+            {"price": 10 ** 400}, {"source": "paper"}, {"source": ""},
+            {"source_ts": "2026-12-25T04:30:02"},
+            {"source_ts": "2026-12-25T04:30:04Z"},
+            {"receive_ts": "2026-12-25T04:30:11Z"},
+            {"max_stale_seconds": 16},
+        ):
+            with self.subTest(change=change), self.assertRaises(NiftyFeedError):
+                validate_nifty_observation(**(valid | change), now=now)
+
+    def test_live_spot_options_gate(self):
+        now = datetime(2026, 12, 25, 4, 30, 15, tzinfo=UTC)
+        spot = {
+            "instrument": NIFTY_SPOT_INSTRUMENT, "price": 25850,
+            "source_ts": "2026-12-25T04:30:00Z", "receive_ts": "2026-12-25T04:30:01Z",
+            "source": "upstox", "freshness_state": "live",
+        }
+        options = {
+            "underlying_instrument": NIFTY_SPOT_INSTRUMENT,
+            "source_ts": "2026-12-25T04:30:10Z", "receive_ts": "2026-12-25T04:30:11Z",
+            "source": "upstox", "freshness_state": "live",
+        }
+        self.assertEqual(validate_nifty_live_inputs(spot, options, now=now),
+                         {"data_valid": True, "skew_seconds": 10.0})
+        for change in (
+            {"source_ts": "2026-12-25T04:30:11Z"},
+            {"source_ts": "2026-12-25T04:29:59Z"},
+            {"source_ts": ""},
+            {"freshness_state": "eod"},
+            {"underlying_instrument": "NSE_INDEX|Nifty Bank"},
+            {"is_simulated": True},
+            {"receive_ts": "2026-12-25T04:30:09Z"},
+        ):
+            with self.subTest(change=change):
+                result = validate_nifty_live_inputs(spot, options | change, now=now)
+                self.assertFalse(result["data_valid"])
+                self.assertEqual(result["classification"], "NO_SIGNAL")
+                self.assertTrue(result["reason"])
+        self.assertFalse(validate_nifty_live_inputs(spot | {"freshness_state": "stale"},
+                                                    options, now=now)["data_valid"])
 
     def test_db_creates_nifty_tables_idempotently(self):
         with tempfile.TemporaryDirectory() as tmp:
