@@ -55,7 +55,7 @@ class TestUpstoxReadiness(unittest.TestCase):
         self.assertEqual(session["session_date"], "2026-12-29")
         for received in (NOW.replace(hour=8), CLOSE, NOW + timedelta(days=4)):
             wire.reset_mock()
-            self.assertFalse(fetch_nifty_session(CREDS, clock=lambda: received, transport=wire)["eligible"])
+            self.assertFalse(fetch_nifty_session(CREDS, clock=Mock(return_value=received), transport=wire)["eligible"])
             wire.assert_not_called()
         wire = Mock(return_value=(200, {"status": "success", "data": []}))
         self.assertFalse(fetch_nifty_session(CREDS, clock=lambda: NOW, transport=wire)["eligible"])

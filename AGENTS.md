@@ -132,6 +132,7 @@ python scripts/smoke.py
 Run the module-specific test first, then the fast gate. For NIFTY changes run tests.test_nifty_feed, tests.test_nifty_candles, tests.test_upstox_history, tests.test_upstox_live, tests.test_upstox_readiness, tests.test_nifty_logic, tests.test_nifty_workflow and tests.test_nifty_evaluation explicitly before the required fast gate, which also includes these suites. Paste commands and
 results into the PR. Tests must be offline: inject fetcher, opener,
 bhavcopy_fetcher, or broker transports; never let tests call a real network.
+For per-case clocks/transports inside test loops, use `Mock(return_value=value)` or explicitly bind the loop variable; do not use `lambda: value` or a closure over a changing iteration variable (Ruff B023). Fix the underlying lint failure before rerunning CI.
 
 Useful deterministic helpers:
 
