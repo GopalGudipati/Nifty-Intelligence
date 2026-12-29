@@ -21,7 +21,6 @@ SERVER_SCRIPT = r'''
 import os
 
 import requests
-import yfinance
 
 from backend.app_runtime import create_app
 
@@ -30,7 +29,6 @@ def offline(*args, **kwargs):
     raise OSError("browser tests run without outside network calls")
 
 
-yfinance.Ticker = yfinance.download = offline
 requests.get = requests.post = offline
 
 

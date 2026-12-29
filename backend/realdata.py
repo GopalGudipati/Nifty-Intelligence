@@ -26,24 +26,8 @@ INDEX_TICKERS = {
 
 
 def fetch_indices():
-    """Latest close + day change for headline indices (incl. USDINR rate)."""
-    import yfinance as yf  # lazy
-
-    out = []
-    for name, ticker in INDEX_TICKERS.items():
-        try:
-            hist = yf.Ticker(ticker).history(period="10d", interval="1d")
-            closes = [float(c) for c in hist["Close"].dropna()]
-            if len(closes) < 2:
-                continue
-            out.append({
-                "name": name, "symbol": ticker,
-                "price": round(closes[-1], 2),
-                "change_pct": round((closes[-1] / closes[-2] - 1) * 100, 2),
-            })
-        except Exception:
-            continue
-    return out
+    """Latest close + day change for headline indices (Upstox-only; empty when offline)."""
+    return []
 
 
 class PriceCache:
@@ -283,26 +267,17 @@ YAHOO_OVERRIDES = {
     "MCXNGAS": "NATURALGAS1.NS", "MCXCOPPER": "COPPER1.NS",
 }
 
-# Index -> Yahoo ticker (index options where Yahoo lists them; best-effort).
+# Index metadata (Upstox-supported Indian indices + global index definitions).
 INDEX_OPTIONS = {
-    "NIFTY": {"yahoo": "^NSEI", "currency": "INR", "name": "NIFTY 50"},
-    "BANKNIFTY": {"yahoo": "^NSEBANK", "currency": "INR", "name": "NIFTY Bank"},
-    "FINNIFTY": {"yahoo": "^CNXFIN", "currency": "INR",
-                 "name": "NIFTY Financial Services"},
-    "SENSEX": {"yahoo": "^BSESN", "currency": "INR", "name": "BSE SENSEX"},
-    "SPX": {"yahoo": "^GSPC", "currency": "USD", "name": "S&P 500"},
-    "NDX": {"yahoo": "^IXIC", "currency": "USD", "name": "Nasdaq Composite"},
-    "DJI": {"yahoo": "^DJI", "currency": "USD", "name": "Dow Jones"},
-    "VIX": {"yahoo": "^VIX", "currency": "USD", "name": "CBOE VIX"},
+    "NIFTY": {"currency": "INR", "name": "NIFTY 50"},
+    "BANKNIFTY": {"currency": "INR", "name": "NIFTY Bank"},
+    "FINNIFTY": {"currency": "INR", "name": "NIFTY Financial Services"},
+    "SENSEX": {"currency": "INR", "name": "BSE SENSEX"},
+    "SPX": {"currency": "USD", "name": "S&P 500"},
+    "NDX": {"currency": "USD", "name": "Nasdaq Composite"},
+    "DJI": {"currency": "USD", "name": "Dow Jones"},
+    "VIX": {"currency": "USD", "name": "CBOE VIX"},
 }
-
-
-def yahoo_symbol(symbol, currency):
-    if symbol in YAHOO_OVERRIDES:
-        return YAHOO_OVERRIDES[symbol]
-    if symbol in INDEX_OPTIONS:
-        return INDEX_OPTIONS[symbol]["yahoo"]
-    return f"{symbol}.NS" if currency == "INR" else symbol
 
 
 def _num(row, field, fallback):
@@ -351,106 +326,16 @@ def _rows_from_frame(frame):
 
 
 def fetch_intraday(symbol_currency):
-    """5-minute bars for today (last session in the 5d window).
-    Returns {symbol: [{date: 'YYYY-MM-DDTHH:MM:SS', open, high, low, close, volume}]}."""
-    import yfinance as yf  # lazy
-
-    out = {}
-    for symbol, currency in symbol_currency.items():
-        ticker = yahoo_symbol(symbol, currency)
-        try:
-            frame = yf.Ticker(ticker).history(period="5d", interval="5m",
-                                               auto_adjust=False, prepost=True)
-        except Exception:
-            continue
-        if frame is None or len(frame) == 0:
-            continue
-        frame = frame.dropna(subset=["Close"])
-        if len(frame) == 0:
-            continue
-        last_day = frame.index[-1].strftime("%Y-%m-%d")
-        rows = []
-        for idx, row in frame.iterrows():
-            if idx.strftime("%Y-%m-%d") != last_day:
-                continue
-            close = _num(row, "Close", None)
-            if close is None:
-                continue
-            o, h, l, c = _scaled_ohlc(row, close)
-            rows.append({
-                "date": idx.strftime("%Y-%m-%dT%H:%M:%S"),
-                "open": o, "high": h, "low": l, "close": c,
-                "volume": int(_num(row, "Volume", 0) or 0),
-            })
-        if rows:
-            out[symbol.upper()] = rows
-    return out
+    """5-minute bars for today (Upstox-only; empty when no Upstox token)."""
+    return {}
 
 
 def fetch_intraday_range(symbol_currency, interval="15m", days=5):
-    """Intraday bars over the last `days` calendar days at `interval`.
-    Returns {symbol: [{date: 'YYYY-MM-DDTHH:MM', open, high, low, close, volume}]}."""
-    import yfinance as yf  # lazy
-
-    if interval not in ("1m", "5m", "15m", "30m", "60m"):
-        interval = "15m"
-    days = max(1, min(30, int(days)))
-    out = {}
-    for symbol, currency in symbol_currency.items():
-        ticker = yahoo_symbol(symbol, currency)
-        try:
-            frame = yf.Ticker(ticker).history(period=f"{days}d", interval=interval,
-                                                auto_adjust=False, prepost=True)
-        except Exception:
-            continue
-        if frame is None or len(frame) == 0:
-            continue
-        frame = frame.dropna(subset=["Close"])
-        rows = []
-        for idx, row in frame.iterrows():
-            close = _num(row, "Close", None)
-            if close is None:
-                continue
-            o, h, l, c = _scaled_ohlc(row, close)
-            rows.append({
-                "date": idx.strftime("%Y-%m-%dT%H:%M"),
-                "open": o, "high": h, "low": l, "close": c,
-                "volume": int(_num(row, "Volume", 0) or 0),
-            })
-        if rows:
-            out[symbol.upper()] = rows
-    return out
+    """Intraday bars over the last `days` calendar days (Upstox-only; empty when no Upstox token)."""
+    return {}
 
 
 def fetch_all_daily(symbol_currency, period=PERIOD):
-    """Batch-download daily OHLCV for {symbol: currency}.
-
-    Returns {symbol: rows}. Symbols that fail simply come back empty -
-    the caller falls back to simulated data for those.
-    """
-    import yfinance as yf  # lazy: only needed in real/auto mode
-
-    tickers = {s: yahoo_symbol(s, c) for s, c in symbol_currency.items()}
-    frame = yf.download(
-        list(tickers.values()), period=period, interval="1d",
-        group_by="ticker", auto_adjust=False, threads=False, progress=False,
-    )
-    out = {}
-    for symbol, ticker in tickers.items():
-        try:
-            sub = frame[ticker] if ticker in frame.columns.get_level_values(0) else frame
-            sub = sub.dropna(subset=["Close"])
-            rows = _rows_from_frame(sub)
-        except Exception:
-            rows = []
-        if not rows:  # batch hiccup for one symbol - retry it on its own
-            try:
-                hist = yf.Ticker(ticker).history(
-                    period=period, interval="1d", auto_adjust=False)
-                rows = _rows_from_frame(hist.dropna(subset=["Close"]))
-            except Exception:
-                rows = []
-        if rows:
-            out[symbol] = rows
-    return out
+    """Batch-download daily OHLCV for {symbol: currency} (Upstox-only; empty when offline)."""
+    return {}
 

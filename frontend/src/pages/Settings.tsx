@@ -57,9 +57,9 @@ function Brokers() {
           const d = await api.post("/api/broker-credentials/test", { provider: v.provider, symbol: v.test_symbol.toUpperCase() });
           return `Connected: ${d.symbol} is ${d.price}.`;
         }}>Test connection</Action>}>
-          <SelectField label="Broker" name="provider" options={[["zerodha", "Zerodha (Kite)"], ["upstox", "Upstox"], ["dhan", "Dhan"], ["alpaca", "Alpaca"]]} />
+          <SelectField label="Broker" name="provider" options={[["upstox", "Upstox"]]} />
           <TextField label="API key" name="api_key" type="password" autoComplete="off" /><TextField label="Access token or secret" name="access_token" type="password" autoComplete="off" />
-          <TextField label="Client id (Dhan)" name="client_id" /><TextField label="Security ids (Dhan)" name="security_ids" placeholder='{"RELIANCE": 1333}' /><TextField label="Test symbol" name="test_symbol" defaultValue="RELIANCE" />
+          <TextField label="Test symbol" name="test_symbol" defaultValue="RELIANCE" />
         </ApiForm>
       </div>
       <Muted>{connected.length ? `Connected: ${connected.map((r) => `${r.provider} (${r.api_key_masked || "configured"})`).join(", ")}` : "No broker connected."}</Muted>

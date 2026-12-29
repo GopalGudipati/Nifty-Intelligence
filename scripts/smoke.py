@@ -91,7 +91,7 @@ def main():
           c.get("/api/indices/FOO/options/chain").status_code == 404)
     brokers = c.get("/api/broker-credentials").get_json()
     check("broker credentials list", isinstance(brokers, list)
-          and any(b["provider"] == "zerodha" for b in brokers))
+          and any(b["provider"] == "upstox" for b in brokers))
     check("broker quote unconfigured",
           c.get("/api/broker-quote?symbol=AAPL").get_json().get("configured") is False)
     check("bhavcopy bad date 400",

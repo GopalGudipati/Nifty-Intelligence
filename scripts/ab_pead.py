@@ -24,19 +24,18 @@ from ab_common import evaluation_contract  # noqa: E402
 AB_EVALUATION = evaluation_contract()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import yfinance as yf  # noqa: E402
+# Note: yfinance was removed; live earnings fetch is no longer available.
 
 from market import MarketEngine  # noqa: E402
 from prediction import HORIZONS, predict_symbol  # noqa: E402
-from realdata import PriceCache, yahoo_symbol  # noqa: E402
+from realdata import PriceCache  # noqa: E402
 
 
 def surprises_by_symbol(engine):
     out = {}
     for sym in engine.symbols():
-        from market import UNIVERSE
         try:
-            frame = yf.Ticker(yahoo_symbol(sym, UNIVERSE[sym][2])).earnings_dates
+            frame = None
         except Exception:
             continue
         if frame is None or len(frame) == 0:

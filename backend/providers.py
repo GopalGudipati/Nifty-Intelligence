@@ -127,10 +127,10 @@ def _period_for_days(days):
     return "2y"
 
 
-class YahooProvider(DataProvider):
-    """Reference plugin wrapping realdata's Yahoo Finance fetch."""
+class UpstoxProvider(DataProvider):
+    """Reference plugin wrapping realdata's Upstox API fetch."""
 
-    name = "yahoo"
+    name = "upstox"
     priority = 10
 
     def __init__(self, daily_fetcher=None):
@@ -167,7 +167,7 @@ class YahooProvider(DataProvider):
         symbol = str(symbol).upper()
         try:
             data = self._fetch_daily_call(
-                {symbol: currency or "USD"}, _period_for_days(days))
+                {symbol: currency or "INR"}, _period_for_days(days))
         except ProviderError:
             return []
         rows = data.get(symbol, [])
@@ -181,99 +181,6 @@ class YahooProvider(DataProvider):
             raise ProviderError(str(exc)) from exc
         if not rows:
             raise ProviderError(f"no quote available for {symbol}")
-        last = rows[-1]
-        return {"symbol": symbol, "price": float(last["close"]),
-                "provider": self.name, "as_of": last["date"],
-                "currency": currency}
-
-
-class BhavcopyProvider(DataProvider):
-    """Reference plugin wrapping realdata's NSE/BSE bhavcopy EOD files.
-
-    ``rows`` may be supplied directly (used by tests and preloaded caches);
-    otherwise the EOD files for ``date_iso`` are fetched via the existing
-    realdata helpers (injectable ``opener`` for offline tests).
-    """
-
-    name = "bhavcopy"
-    priority = 20
-
-    def __init__(self, rows=None, date_iso=None, opener=None,
-                 name_to_symbol=None):
-        self._rows_by_symbol = {}
-        self.date_iso = date_iso
-        self._opener = opener
-        self._name_to_symbol = name_to_symbol
-        self._loaded = False
-        if rows:
-            self._ingest(rows)
-
-    def _ingest(self, rows):
-        if isinstance(rows, dict):
-            for symbol, value in rows.items():
-                items = value if isinstance(value, (list, tuple)) else [value]
-                self._rows_by_symbol.setdefault(str(symbol).upper(), []).extend(
-                    _normalize_rows(items))
-        else:
-            for row in rows or []:
-                item = _normalize_row(row)
-                self._rows_by_symbol.setdefault(
-                    str(row.get("symbol") or "").upper(), []).append(item)
-        for items in self._rows_by_symbol.values():
-            items.sort(key=lambda r: r["date"])
-        self._loaded = True
-
-    def capabilities(self):
-        return {"daily": True, "history": True, "quote": True,
-                "intraday": False, "eod": True}
-
-    def _load_eod(self):
-        if self._loaded:
-            return
-        self._loaded = True
-        if not self.date_iso:
-            return
-        try:
-            from backend import realdata
-
-            date_iso = self.date_iso
-            bse = realdata.fetch_bhavcopy_bse(
-                date_iso, name_to_symbol=self._name_to_symbol,
-                opener=self._opener)
-            nse = realdata.fetch_bhavcopy_nse(date_iso, opener=self._opener)
-        except Exception as exc:
-            LOG.warning("bhavcopy provider load failed: %s", exc)
-            return
-        merged = dict(bse)
-        merged.update(nse)
-        ingested = {}
-        for symbol, row in merged.items():
-            if row.get("date") is None:
-                row = dict(row)
-                row["date"] = date_iso
-            ingested.setdefault(str(symbol).upper(), []).append(row)
-        self._ingest(ingested)
-
-    def fetch_daily(self, symbol_currency, period="2y"):
-        self._load_eod()
-        out = {}
-        for symbol in symbol_currency:
-            sym = str(symbol).upper()
-            rows = self._rows_by_symbol.get(sym)
-            if rows:
-                out[sym] = [dict(r) for r in rows]
-        return out
-
-    def fetch_history(self, symbol, days=30, currency=None):
-        self._load_eod()
-        rows = self._rows_by_symbol.get(str(symbol).upper(), [])
-        return [dict(r) for r in (rows[-int(days):] if days else rows)]
-
-    def fetch_quote(self, symbol, currency=None):
-        symbol = str(symbol).upper()
-        rows = self.fetch_history(symbol, days=1, currency=currency)
-        if not rows:
-            raise ProviderError(f"no bhavcopy row available for {symbol}")
         last = rows[-1]
         return {"symbol": symbol, "price": float(last["close"]),
                 "provider": self.name, "as_of": last["date"],
@@ -458,8 +365,7 @@ _REGISTRY = None
 def discover_providers(entry_points=True, extra_modules=None):
     """Fresh registry with built-in reference plugins + discovered plugins."""
     registry = ProviderRegistry()
-    registry.register(YahooProvider())
-    registry.register(BhavcopyProvider())
+    registry.register(UpstoxProvider())
     registry.discover(entry_points=entry_points, extra_modules=extra_modules)
     return registry
 

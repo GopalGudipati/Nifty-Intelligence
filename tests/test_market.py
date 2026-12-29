@@ -113,17 +113,6 @@ class TestMarketEngine(unittest.TestCase):
         self.assertEqual([r["symbol"] for r in rows], ["USDJPY"])
         self.assertEqual(rows[0]["currency"], "JPY")
 
-    def test_asset_yahoo_mapping(self):
-        from realdata import yahoo_symbol
-        self.assertEqual(yahoo_symbol("BTCUSD", "USD"), "BTC-USD")
-        self.assertEqual(yahoo_symbol("EURUSD", "USD"), "EURUSD=X")
-        self.assertEqual(yahoo_symbol("ES1", "USD"), "ES=F")
-        self.assertEqual(yahoo_symbol("LTCUSD", "USD"), "LTC-USD")
-        self.assertEqual(yahoo_symbol("USDSEK", "SEK"), "USDSEK=X")
-        self.assertEqual(yahoo_symbol("SPY", "USD"), "SPY")
-        self.assertEqual(yahoo_symbol("NIFTY", "INR"), "^NSEI")
-        self.assertEqual(yahoo_symbol("VIX", "USD"), "^VIX")
-
     def test_universe_currencies(self):
         self.assertEqual(UNIVERSE["RELIANCE"][2], "INR")
         self.assertEqual(UNIVERSE["AAPL"][2], "USD")

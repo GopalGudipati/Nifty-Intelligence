@@ -629,7 +629,7 @@ class MarketEngine:
                         "updated_at": now,
                         "source_timestamp": str(last.get("date") or now),
                         "received_at": now,
-                        "data_source": "Yahoo Finance (delayed)",
+                        "data_source": "Upstox API",
                     })
                 self._real_symbols.add(symbol)
             self._basket_gen += 1

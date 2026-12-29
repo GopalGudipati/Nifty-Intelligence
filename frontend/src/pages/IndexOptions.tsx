@@ -7,7 +7,7 @@ import { number } from "@/lib/format";
 export default function IndexOptions() {
   const [params, setParams] = useSearchParams();
   const name = (params.get("name") ?? "NIFTY").toUpperCase();
-  const [provider, setProvider] = useState("yahoo");
+  const [provider, setProvider] = useState("upstox");
   const [expiry, setExpiry] = useState("");
   const base = `/api/indices/${encodeURIComponent(name)}/options/chain`;
   const url = `${base}?${qs({ provider, expiry })}`;
@@ -22,9 +22,9 @@ export default function IndexOptions() {
   const expiries: string[] = chain.expiries ?? (chain.expiry ? [chain.expiry] : []);
   const d = q.data;
   return (
-    <Page title="Index options" description="Call and put chains for major indices. Yahoo is delayed; Upstox uses your connected account and covers Indian indices." actions={<>
+    <Page title="Index options" description="Call and put chains for Indian indices via your connected Upstox account." actions={<>
       <Select aria-label="Index" className="w-36" options={["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "SPX", "NDX", "DJI", "VIX"]} value={name} onValue={(v) => { setExpiry(""); setParams({ name: v }, { replace: true }); }} />
-      <Select aria-label="Data source" className="w-40" options={[["yahoo", "Yahoo Finance"], ["upstox", "Upstox"]]} value={provider} onValue={(v) => { setExpiry(""); setProvider(v); }} />
+      <Select aria-label="Data source" className="w-40" options={[["upstox", "Upstox"]]} value={provider} onValue={(v) => { setExpiry(""); setProvider(v); }} />
       {expiries.length > 0 && <Select aria-label="Expiry" className="w-36" options={expiries} value={chain.expiry} onValue={setExpiry} />}
       <Action run={async () => { queryClient.setQueryData([url], await api.post(url.replace("/chain?", "/chain/refresh?"))); return "Chain refreshed."; }}>Refresh chain</Action>
     </>}>
