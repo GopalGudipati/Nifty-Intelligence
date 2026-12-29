@@ -62,6 +62,7 @@ jobs:
           tests.test_nifty_logic
           tests.test_nifty_workflow
           tests.test_nifty_evaluation
+          tests.test_nifty_universe
           tests.test_notification_prefs
           tests.test_notifications
           tests.test_observability
