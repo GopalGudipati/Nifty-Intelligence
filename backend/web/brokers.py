@@ -464,6 +464,51 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
         except Exception:
             return jsonify(error="Upstox reconciliation failed"), 502
 
+    @bp.post("/api/brokers/upstox/stream/readiness")
+    def api_upstox_stream_readiness():
+        from backend.brokerdata import BrokerAuthError, BrokerError, BrokerInputError, _upstox_date
+        from backend.upstox_readiness import check_stream_readiness
+
+        uid = current_user_id()
+        state = stream_states.get(uid)
+        if not state or not state["running"]:
+            return jsonify(data_valid=False, classification="NO_SIGNAL", reason="Upstox stream not running")
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or set(data) - {"expiry"}:
+            return jsonify(error="only optional expiry is accepted"), 400
+        expiry = data.get("expiry")
+        if expiry is not None and not isinstance(expiry, str):
+            return jsonify(error="expiry must be a date string"), 400
+        if expiry is not None:
+            try:
+                _upstox_date(expiry)
+            except BrokerInputError:
+                return jsonify(error="expiry must use YYYY-MM-DD"), 400
+        generation = state["generation"]
+
+        def snapshot():
+            if (stream_states.get(uid) is not state or state["generation"] != generation
+                    or not state["running"]):
+                return {}
+            result = state["live"].snapshot(now=datetime.now(UTC), connected=state["connected"])
+            if stream_states.get(uid) is not state or state["generation"] != generation:
+                return {}
+            return result
+
+        try:
+            result = check_stream_readiness(broker_creds(uid, "upstox"), snapshot=snapshot, expiry=expiry)
+            return jsonify(result)
+        except BrokerAuthError:
+            return jsonify(data_valid=False, classification="NO_SIGNAL",
+                           reason="Upstox reconnect required"), 401
+        except BrokerInputError:
+            return jsonify(data_valid=False, classification="NO_SIGNAL", reason="invalid Upstox expiry"), 400
+        except BrokerError as exc:
+            status = 429 if "rate limit" in str(exc).lower() else 502
+            return jsonify(data_valid=False, classification="NO_SIGNAL", reason="Upstox readiness check failed"), status
+        except Exception:
+            return jsonify(data_valid=False, classification="NO_SIGNAL", reason="Upstox readiness check failed"), 502
+
     @bp.delete("/api/brokers/upstox/stream")
     def api_upstox_stream_stop():
         stop_stream(current_user_id())

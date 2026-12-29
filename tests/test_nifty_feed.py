@@ -92,7 +92,7 @@ class TestNiftyFeed(unittest.TestCase):
             "source": "upstox", "freshness_state": "live",
         }
         options = {
-            "underlying_instrument": NIFTY_SPOT_INSTRUMENT,
+            "underlying_instrument": NIFTY_SPOT_INSTRUMENT, "timestamp_verified": True,
             "source_ts": "2026-12-25T04:30:10Z", "receive_ts": "2026-12-25T04:30:11Z",
             "source": "upstox", "freshness_state": "live",
         }
@@ -102,7 +102,7 @@ class TestNiftyFeed(unittest.TestCase):
             {"source_ts": "2026-12-25T04:30:11Z"},
             {"source_ts": "2026-12-25T04:29:59Z"},
             {"source_ts": ""},
-            {"freshness_state": "eod"},
+            {"freshness_state": "eod"}, {"timestamp_verified": False}, {"timestamp_verified": None},
             {"underlying_instrument": "NSE_INDEX|Nifty Bank"},
             {"is_simulated": True},
             {"receive_ts": "2026-12-25T04:30:09Z"},
