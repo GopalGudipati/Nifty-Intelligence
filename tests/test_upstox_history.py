@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from datetime import date, datetime
 from pathlib import Path
+from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
 from backend.brokerdata import BrokerInputError
@@ -117,11 +118,7 @@ class TestUpstoxHistory(unittest.TestCase):
 
     def test_rate_limit_and_auth_stop_at_failed_offset(self):
         for status in (401, 429):
-            calls = []
-
-            def transport(*args, provider_status=status, **kwargs):
-                calls.append(args)
-                return (200, payload()) if len(calls) == 1 else (provider_status, {})
+            transport = Mock(side_effect=[(200, payload()), (status, {})])
 
             result = backfill_history(
                 self.store, 1, CREDS, [NIFTY, EQUITY], "5minute", "2026-11-01", "2026-12-28",
@@ -129,7 +126,7 @@ class TestUpstoxHistory(unittest.TestCase):
             self.assertEqual(result["status"], "blocked")
             self.assertEqual(result["http_status"], status)
             self.assertEqual(result["next_offset"], 1)
-            self.assertEqual(len(calls), 2)
+            self.assertEqual(transport.call_count, 2)
 
     def test_unexpected_provider_date_and_read_limit(self):
         result = backfill_history(
