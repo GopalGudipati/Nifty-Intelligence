@@ -6,14 +6,9 @@ and relevant tests for the work you are about to do.
 
 ## 1. Project mission
 
-This is a local-first stock tracker for US, India, crypto, forex, futures,
-indices, and ETFs. It uses Python 3.12, Flask and SQLite, with a React frontend
-in `frontend/`. It must run offline in simulated mode.
+NIFTY Intelligence is a local-first research and paper-trading application, prioritizing NIFTY 50, BANKNIFTY and Indian options context. Python 3.12/Flask serves JSON; React/TypeScript/Vite with Tailwind and shadcn/ui owns the entire UI. SQLite is the default, with optional Postgres/Redis. It must run offline in simulated mode.
 
-The product combines delayed Yahoo Finance data, official NSE/BSE bhavcopy EOD
-data, and optional BYOK broker data from Zerodha, Upstox, Dhan, and Alpaca.
-Users may have real portfolios and credentials. Preserve their data and treat
-every external integration as untrusted and failure-prone.
+Upstox is the supported broker/provider after #227. Do not reintroduce Yahoo or retired broker assumptions. Bulk daily/intraday fetchers in `backend/realdata.py` and several fundamentals fetchers are currently stubs; never claim end-to-end live ingestion merely because OAuth or a quote succeeds. Preserve user data, credentials and immutable predictions. Treat all external data as untrusted; clearly label missing/simulated/stale data and never include it in real-world accuracy claims.
 
 ## 2. Non-negotiable rules
 
@@ -41,6 +36,7 @@ Before editing:
 
    ~~~powershell
    git status --short --branch
+   git fetch origin main
    git log --oneline --decorate -10
    ~~~
 
@@ -56,15 +52,15 @@ Before editing:
 5. If an acceptance criterion is ambiguous, ask in the issue before inventing
    behavior. Do not silently broaden scope.
 
-Use a branch from current main with the issue's prescribed name. If no name is
+Use a branch from current main with the issue's prescribed name. For an existing PR, compare its head to the current base and safely merge current main into that feature branch when necessary; never overwrite another contributor's work or force-push to resolve CI. Check both dependency and test changes in main before duplicating fixes. If no name is
 prescribed, use codex/<short-description>.
 
 ## 4. Repository map
 
 | Area | Primary files | Contract |
 |---|---|---|
-| Flask app and routes | app.py | App factory, all routes, schedulers, jobs, broker APIs, API docs table |
-| Market data | market.py, realdata.py | MarketEngine, universe, simulated fallback, cached OHLC, bhavcopy |
+| Flask app and routes | backend/app_runtime.py, backend/web/ | App factory, all routes, schedulers, jobs, broker APIs, API docs table |
+| Market data | backend/market.py, backend/realdata.py | MarketEngine, universe, simulated fallback, cached OHLC, provider adapters |
 | Forecasting | prediction.py | Ensemble, walk-forward backtest, intervals, cache, MODEL_VERSION |
 | Backtesting | backtest.py | Close/OHLC simulation, execution realism, DSL, walk-forward and optimizers |
 | Portfolio/tracking | tracking.py | Accuracy, calibration, paper portfolio, corporate actions, imports |
@@ -77,8 +73,7 @@ prescribed, use codex/<short-description>.
 | Verification | tests/, scripts/smoke.py | Unit/API contracts and offline end-to-end proof |
 | Experiments | scripts/ab_*.py | Reproducible model experiments and verdicts |
 
-Search before adding code. app.py is large; find the relevant section and follow
-its existing route and comment conventions.
+Search before adding code. Canonical implementations now live in backend/ and backend/web/; root Python modules, app.py and web/ are compatibility entry points/shims. Do not recreate the removed Flask UI. Follow the relevant blueprint and response contracts.
 
 ## 5. Local development
 
@@ -124,14 +119,17 @@ before and after verification.
 
 ### Fast gate — required for every PR
 
-The exact CI list is authoritative in .github/workflows/tests.yml:
+The exact CI list is authoritative in .github/workflows/tests.yml. Install quality tools as pinned there, then run:
 
 ~~~powershell
-python -m unittest tests.test_a11y tests.test_alerts tests.test_api_docs tests.test_api_keys tests.test_audit tests.test_auth tests.test_backtest tests.test_brokerdata tests.test_compare tests.test_docker_config tests.test_formula_alerts tests.test_import_export tests.test_jobs tests.test_market_status tests.test_mfa tests.test_notification_prefs tests.test_notifications tests.test_observability tests.test_paper_trades tests.test_planner tests.test_prediction tests.test_realdata tests.test_settings tests.test_strategy_alerts tests.test_stream tests.test_webhooks tests.test_webpush tests.test_workspace_data_model
+ruff check .
+mypy
+coverage run -m unittest tests.test_alerts tests.test_api_docs tests.test_api_keys tests.test_audit tests.test_auth tests.test_auth_api tests.test_backtest tests.test_billing tests.test_brokerdata tests.test_cache_eviction tests.test_feed tests.test_compare tests.test_docker_config tests.test_formula_alerts tests.test_import_export tests.test_jobs tests.test_market_status tests.test_mfa tests.test_notification_prefs tests.test_notifications tests.test_observability tests.test_oidc tests.test_paper_trades tests.test_planner tests.test_prediction tests.test_realdata tests.test_route_split tests.test_settings tests.test_strategy_alerts tests.test_stream tests.test_webhooks tests.test_webpush tests.test_workspace_data_model
+coverage report --fail-under=30
 python scripts/smoke.py
 ~~~
 
-Run the module-specific test first, then the fast gate. Paste commands and
+Run the module-specific test first, then the fast gate. For NIFTY changes also run tests.test_nifty_feed, tests.test_nifty_logic, tests.test_nifty_workflow and tests.test_nifty_evaluation explicitly; they are not currently listed in the regular fast gate. Paste commands and
 results into the PR. Tests must be offline: inject fetcher, opener,
 bhavcopy_fetcher, or broker transports; never let tests call a real network.
 
@@ -159,7 +157,7 @@ Use python -m unittest discover -s tests only for a planned full/nightly run.
 
 ### Database and migrations
 
-- Put schema in the existing schema statement block in db.py.
+- Put schema in the existing schema statement block in backend/db.py.
 - Make every migration additive, idempotent, and safe on an existing database.
 - Add typed Store methods beside related methods.
 - Scope every user-owned query by user_id; never trust a client-supplied owner.
@@ -169,7 +167,7 @@ Use python -m unittest discover -s tests only for a planned full/nightly run.
 
 ### Routes and API contracts
 
-- Follow the api_* naming and section layout in app.py.
+- Follow the api_* naming and existing backend/web/ blueprint layout.
 - Validate input first and return jsonify(error="..."), 400/404.
 - Return provider/network failures as 502; do not leak tokens, secrets, or
   upstream credential details.
@@ -187,7 +185,7 @@ Use python -m unittest discover -s tests only for a planned full/nightly run.
 - Mask credentials in every response and log.
 - Treat expiry, rate limits, stale feeds, malformed payloads, and provider
   outages as normal states.
-- Keep provider-specific formats inside brokerdata.py or a dedicated provider
+- Keep provider-specific formats inside backend/brokerdata.py or a dedicated provider
   module; pass normalized data to the rest of the app.
 - Use injected transports in tests; never hit broker APIs from CI.
 - Upstox uses OAuth, instrument_key values, optional SDK WebSocket streaming,
@@ -269,7 +267,7 @@ verdict but do not change production behavior.
    configuration changes.
 9. Write a PR body with summary, issue link, risks, migration notes, and exact
    verification results.
-10. Request review from @GOPAL715; do not merge it yourself.
+10. Request review from @GopalGudipati; do not merge it yourself.
 
 ## 10. Git, issue, and PR workflow
 
@@ -279,7 +277,7 @@ For normal issue work:
 2. Branch from the latest main with the issue branch name.
 3. Keep one issue per branch and one focused commit series per PR.
 4. Commit only source, tests, docs, and approved dependency changes.
-5. Push the feature branch, open a draft PR by default, and include Closes #N.
+5. Push the feature branch, open a draft PR by default, and include Closes #N only if the issue is actually resolved. Use the real summary and evidence requirements in section 13.
 6. Keep the issue updated when scope, risks, or test results change.
 7. Wait for CI and review. The maintainer merges and tags.
 
@@ -299,7 +297,7 @@ revert commit.
 - [ ] Docs are updated for behavior/configuration changes.
 - [ ] A/B verdict is recorded for model changes.
 - [ ] PR contains issue link, summary, risks, and exact test results.
-- [ ] Review is requested from @GOPAL715.
+- [ ] Review is requested from @GopalGudipati.
 
 ## 12. Common commands
 
@@ -307,7 +305,7 @@ revert commit.
 # status and focused inspection
 git status --short --branch
 git diff --check
-rg -n "route|function|table_name" app.py db.py tests
+rg -n "route|function|table_name" backend tests
 
 # targeted tests
 python -m unittest tests.test_brokerdata
@@ -325,3 +323,23 @@ python scripts/ab_weight_exponent.py
 If a command is slow, split it into bounded chunks and report progress. Never
 hide a failing test or replace a failing test with a weaker one without an
 explicit, documented reason.
+
+## 13. Mandatory PR descriptions and review communication
+
+Use [the PR template](.github/pull_request_template.md) as a structure, not as finished content. This applies to humans, Codex, Claude, Copilot and any other agent. Before creating or updating a PR:
+
+1. Write a descriptive imperative title (e.g. `fix(ci): restore pandas and correct Upstox credential test`), not the branch name or “update code”.
+2. Explain the actual change and reason in 1–3 bullets. Link a real issue with `Closes #N` only when the change satisfies its acceptance criteria; otherwise use `Related to #N` or explain why no issue exists. No empty references, example commands, template placeholders, copied release headings or unrelated unchecked checklist sections.
+3. Report verification as a table of actual commands/results. Include observed counts/coverage only when available, and the CI link, head SHA and status. Use PASS, FAIL, BLOCKED or NOT RUN with reasons. CI running is not a pass; a previous base/PR pass is not a fresh head pass. Do not claim local tests ran if checkout or dependencies are unavailable. Do not disable, skip, weaken tests or repeatedly rerun the same deterministic failure.
+4. Include scope, migration, security/API/compatibility impact, risks, rollback, remaining work and live-vs-simulated limitations where relevant. Add UI examples/screenshots and model experiment metrics only when applicable. Documentation-only changes should state no runtime/schema/model change and report document checks; the normal CI remains required.
+5. Before marking ready, read the actual GitHub PR body, latest head and base, CI jobs and review threads. Inspect logs for the first genuine error, distinguish cancellation from failure, fix the cause on the existing branch, and link the fresh run. If a dependency changed, check requirements, provider references and tests together (e.g. Upstox-only migration must retain pandas where used and delete the correct broker in tests).
+6. **Review comments:** read all existing comments before posting. Respond to concrete feedback with the file/line, fix commit, test evidence or a reason it remains unresolved; do not paste the template, generic checklists, the same summary on every retry or repetitive “CI passed” comments. Update the PR description as the single source of truth; post a short new comment only when there is a meaningful new result, blocker or review response. Do not dismiss or resolve a genuine review concern without evidence. If acting as reviewer, cite a specific defect, why it matters and a suggested fix; do not duplicate existing findings or invent approvals.
+7. Keep review assigned to the maintainer, leave merge/release decisions to them, and never push to main or auto-approve your own changes. If CI or review is pending, report it honestly.
+
+Minimal example for an actual bug fix (illustrative only; replace with observed facts):
+
+- Summary: restored a required dependency and corrected broker cleanup in the existing test.
+- Issue: related issue number (or documented no-issue reason).
+- Verification: targeted test: PASS with observed output; full CI: PENDING with actual run link.
+- Risks: no schema/model changes; dependency restored; revert focused commit if necessary.
+- Remaining: wait for CI and maintainer review.

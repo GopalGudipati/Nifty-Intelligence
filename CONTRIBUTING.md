@@ -13,8 +13,11 @@ A/B protocol, known pitfalls and the definition of done.
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-python app.py            # http://127.0.0.1:5000
+$env:STOCK_MARKET_MODE = "simulated"
+python app.py            # API: http://127.0.0.1:5000
 ```
+
+In another terminal run `cd frontend`, `npm ci`, `npm run dev` and open http://localhost:5173.
 
 Tests and smoke:
 
@@ -61,8 +64,7 @@ Any change to weights, intervals, regimes, features or model versions must:
 Two workflows run the same code at different depths:
 
 - **`tests`** (every push/PR, required check): the fast offline suite list in
-  `.github/workflows/tests.yml` plus `scripts/smoke.py`. Must stay under a few
-  minutes; if you add a test to it, keep it offline and fast.
+  `.github/workflows/tests.yml` plus `scripts/smoke.py`. Keep new fast-gate tests offline and inexpensive; the current backend job allows up to 30 minutes.
 - **`full-tests`** (nightly + manual dispatch): the complete
   `python -m unittest discover -s tests`. Cold it is slow because the
   digest/screener tests forecast the whole universe — run it locally before a
@@ -73,19 +75,17 @@ have a hard timeout so a hang fails instead of sitting in the queue.
 
 ## Pull requests
 
-Use the PR template. The minimum bar:
+Use the [PR template](.github/pull_request_template.md) and the mandatory PR communication rules in [AGENTS.md](AGENTS.md#13-mandatory-pr-descriptions-and-review-communication). Fill the actual title/body; remove all instructional placeholders. The minimum bar:
 
-- `Closes #<issue>` in the body (one issue per PR).
+- Use `Closes #<issue>` only when fully resolved; otherwise `Related to #<issue>` or explain no linked issue. One focused issue per PR.
 - Acceptance checklist from the issue ticked.
-- Targeted tests added/updated **and** `scripts/smoke.py` green — paste the
-  commands you ran.
+- Report exact commands and observed results in the PR, with PASS/FAIL/BLOCKED/NOT RUN and the current CI link; don't claim unrun tests. CI must pass before merge.
 - Additive schema only; no destructive migrations.
 - Docs touched when behaviour or configuration changes (`README.md`,
   `frontend/src/pages/Learn.tsx`, `docs/`).
-- Review from @GOPAL715 before merge; CI `tests` workflow must be green.
+- Review from @GopalGudipati before merge; CI `tests` workflow must be green.
 
-Draft PRs are welcome for early feedback — mark them draft until the checklist
-is complete.
+Draft PRs are welcome for early feedback — mark them draft until verification is complete. Update the PR body as the single source of truth, reply to specific review feedback with evidence, and avoid duplicate status comments. Never bypass failed checks or merge without maintainer review.
 
 ## Release cadence (maintainer)
 
