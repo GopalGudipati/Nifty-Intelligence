@@ -374,6 +374,7 @@ def fetch_upstox_option_chain(symbol, creds, expiry=None, transport=None):
     payload = _upstox_request("/v2/option/chain", token,
                               params={"instrument_key": key, "expiry_date": expiry},
                               transport=transport)
+    received_at = datetime.now(ZoneInfo("UTC")).isoformat()
     calls, puts, spot = [], [], None
 
     def number(value):
@@ -413,7 +414,12 @@ def fetch_upstox_option_chain(symbol, creds, expiry=None, transport=None):
             "puts": sorted(puts, key=lambda r: r["strike"]),
             "max_pain_strike": max_pain_strike(calls, puts) if complete_oi else None,
             "pcr": put_oi / call_oi if call_oi else None, "provider": "upstox",
-            "fetched_at": datetime.now(ZoneInfo("UTC")).isoformat()}
+            # The documented REST chain has no exchange observation timestamp.
+            # Receipt is useful for display, never a substitute for source time.
+            "underlying_instrument": key, "source": "upstox", "source_ts": None,
+            "timestamp_verified": False, "freshness_state": "unavailable",
+            "is_simulated": False, "display_only": True,
+            "fetched_at": received_at, "receive_ts": received_at}
 
 
 class UpstoxStream:
