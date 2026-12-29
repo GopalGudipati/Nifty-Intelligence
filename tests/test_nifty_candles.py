@@ -92,4 +92,4 @@ class TestNiftyCandles(unittest.TestCase):
         for status in (401, 429):
             with self.subTest(status=status), self.assertRaises(BrokerError):
                 fetch_upstox_candles(KEY, "5minute", access_token="fixture-token",
-                                     transport=lambda *a, **kw: (status, {}), intraday=True)
+                                     transport=lambda *a, status=status, **kw: (status, {}), intraday=True)
