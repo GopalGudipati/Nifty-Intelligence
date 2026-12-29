@@ -5,9 +5,9 @@ import json
 import math
 from collections.abc import Callable
 from datetime import UTC, datetime, time
-from typing import Any
+from typing import Any, TypedDict
 
-from backend.brokerdata import BrokerError, BrokerInputError, _upstox_date, _upstox_key, _upstox_request
+from backend.brokerdata import BrokerAuthError, BrokerError, BrokerInputError, _upstox_date, _upstox_key, _upstox_request
 from backend.db import Store
 from backend.nifty_candles import IST
 from backend.nifty_feed import DEFAULT_MAX_SKEW_SECONDS, DEFAULT_MAX_STALE_SECONDS, NIFTY_SPOT_INSTRUMENT
@@ -20,6 +20,12 @@ UNITS = {"strike": "index_points", "last_price": "INR", "bid": "INR", "ask": "IN
          "volume": "provider_quantity_unconverted", "implied_volatility_pct": "provider_percent_unscaled",
          "delta": "provider_raw", "gamma": "provider_raw", "theta": "provider_raw", "vega": "provider_raw",
          "pcr": "ratio", "basis_points": "index_points", "basis_pct": "percent"}
+
+
+class StrikeObservation(TypedDict):
+    strike: float
+    call: dict[str, Any] | None
+    put: dict[str, Any] | None
 
 
 def _now() -> datetime:
@@ -94,7 +100,7 @@ def normalize_rest_chain(payload: dict, expiry: str, *, received: datetime) -> d
         raise BrokerError("upstox: invalid or oversized option chain")
     strikes: set[float] = set()
     keys: set[str] = set()
-    observations = []
+    observations: list[StrikeObservation] = []
     spots: set[float] = set()
     all_spot = True
     for row in rows:
@@ -117,8 +123,8 @@ def normalize_rest_chain(payload: dict, expiry: str, *, received: datetime) -> d
                 keys.add(leg["instrument_key"])
         observations.append({"strike": strike, "call": call, "put": put})
     observations.sort(key=lambda row: row["strike"])
-    calls = [row["call"] for row in observations if row["call"] is not None]
-    puts = [row["put"] for row in observations if row["put"] is not None]
+    calls = [leg for row in observations if (leg := row["call"]) is not None]
+    puts = [leg for row in observations if (leg := row["put"]) is not None]
     legs = calls + puts
     if not legs:
         raise BrokerError("upstox: no option instruments returned")
@@ -227,6 +233,8 @@ def capture_derivatives(
     if _upstox_date(expiry) < day or futures_expiry is not None and _upstox_date(futures_expiry) < day:
         raise BrokerInputError("upstox: capture requires a non-expired contract date")
     token = creds.get("access_token")
+    if not isinstance(token, str) or not token.strip():
+        raise BrokerAuthError("upstox: connect or reconnect in Settings")
     payload = _upstox_request("/v2/option/chain", token, params={"instrument_key": NIFTY_SPOT_INSTRUMENT,
                               "expiry_date": expiry}, transport=transport)
     chain = normalize_rest_chain(payload, expiry, received=clock())
