@@ -331,23 +331,40 @@ class TestBrokerEndpoints(unittest.TestCase):
             def __init__(self, token, on_message, on_error, on_close):
                 self.on_message, self.on_error, self.on_close = on_message, on_error, on_close
                 self.closed = False
+                self.finished = threading.Event()
                 instances.append(self)
             def start(self, keys):
                 self.keys = keys
                 self.on_message({"feeds": {keys[0]: {"ltpc": {"ltp": 123}}}})
                 started.set()
+                self.finished.wait(5)  # SDK connect blocks until disconnection
             def close(self):
                 self.closed = True
+                self.finished.set()
                 self.on_close()
         with patch("brokerdata.UpstoxStream", FakeStream):
             response = self.client.post("/api/brokers/upstox/stream", json={"symbols": ["NIFTY"]})
             self.assertEqual(response.status_code, 200)
             self.assertTrue(started.wait(2))
             self.assertEqual(instances[0].keys, ["NSE_INDEX|Nifty 50"])
-            self.assertTrue(self.client.get("/api/brokers/upstox/stream").get_json()["connected"])
+            status = self.client.get("/api/brokers/upstox/stream").get_json()
+            self.assertTrue(status["connected"])
+            self.assertTrue(status["stale"])  # no exchange timestamp, transport alone is not freshness
+            self.assertEqual(status["nifty_readiness"]["classification"], "NO_SIGNAL")
+            with patch("backend.upstox_live.reconcile_session", return_value={
+                "http_status": 200, "status": "complete", "results": [], "coverage_verified": False,
+            }) as reconcile:
+                response = self.client.post("/api/brokers/upstox/stream/reconcile", json={
+                    "instrument_keys": ["NSE_INDEX|Nifty 50"], "interval": "5minute", "user_id": 999,
+                })
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+                self.assertEqual(reconcile.call_args.args[1], 0)
+                self.assertEqual(reconcile.call_args.kwargs["subscribed"], ["NSE_INDEX|Nifty 50"])
             self.client.post("/api/brokers/upstox/disconnect")
             self.assertTrue(instances[0].closed)
             self.assertFalse(self.client.get("/api/brokers/upstox/stream").get_json()["running"])
+            self.assertEqual(self.client.post("/api/brokers/upstox/stream/reconcile", json={}).status_code, 409)
         self.assertEqual(self.client.post("/api/brokers/upstox/stream",
                                           json={"symbols": [None]}).status_code, 400)
 
