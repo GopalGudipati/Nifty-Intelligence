@@ -241,6 +241,42 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
 
         return _upstox_call_json(candles)
 
+    @bp.post("/api/brokers/upstox/candles/backfill")
+    def api_upstox_history_backfill():
+        from backend.brokerdata import BrokerError, BrokerInputError
+        from backend.upstox_history import backfill_history
+
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify(error="JSON object required"), 400
+        interval = data.get("interval")
+        if not isinstance(interval, str):
+            return _upstox_error(BrokerInputError("upstox: interval is required"))
+        uid = current_user_id()
+        try:
+            creds = broker_creds(uid, "upstox")
+            result = backfill_history(
+                store, uid, creds, data.get("instrument_keys"), interval,
+                data.get("from"), data.get("to"), data.get("offset", 0))
+            return jsonify(result), result["http_status"]
+        except BrokerError as exc:
+            return _upstox_error(exc)
+        except Exception:
+            return jsonify(error="Upstox history backfill failed"), 502
+
+    @bp.get("/api/brokers/upstox/candles/cache")
+    def api_upstox_history_cache():
+        from backend.brokerdata import BrokerError
+        from backend.upstox_history import read_history
+
+        try:
+            result = read_history(
+                store, current_user_id(), request.args.get("instrument_key"),
+                request.args.get("interval", ""), request.args.get("from"), request.args.get("to"))
+            return jsonify(result)
+        except BrokerError as exc:
+            return _upstox_error(exc)
+
     @bp.post("/api/brokers/upstox/stream")
     def api_upstox_stream_start():
         from backend.brokerdata import BrokerError, UpstoxStream, resolve_upstox_key

@@ -114,6 +114,21 @@ class PostgresParityTests(unittest.TestCase):
             self.skipTest("psycopg is not installed")
         self.store = PostgresStore(PG_URL)
 
+    def test_upstox_history_cache_isolation_and_idempotency(self):
+        user_id = self.store.create_user("pg_history_parity", "hash")
+        key = "NSE_INDEX|Nifty 50"
+        row = {"date": "2024-01-02", "session_date": "2024-01-02",
+               "candle_start": "2024-01-01T18:30:00+00:00", "open": 100.125,
+               "high": 105.0, "low": 98.0, "close": 101.23456789, "volume": 3_000_000_000}
+        original = self.store.save_upstox_history(user_id, key, "day", [row], "2024-01-03T00:00:00+00:00")
+        repeated = self.store.save_upstox_history(user_id, key, "day", [row], "2024-01-04T00:00:00+00:00")
+        self.assertEqual(original, {"inserted": 1, "unchanged": 0})
+        self.assertEqual(repeated, {"inserted": 0, "unchanged": 1})
+        got = self.store.load_upstox_history(user_id, key, "day", "2024-01-02", "2024-01-02")
+        self.assertEqual(got[0]["close"], row["close"])
+        self.assertEqual(got[0]["volume"], row["volume"])
+        self.assertEqual(self.store.load_upstox_history(user_id + 10000, key, "day", "2024-01-02", "2024-01-02"), [])
+
     def test_basic_store_operations_match_sqlite(self):
         with self.store._connect() as conn:
             for table in ("paper_trades", "user_settings", "audit_log"):
