@@ -223,11 +223,21 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
             return jsonify(error="instrument_key or symbol is required"), 400
 
         def candles(creds):
+            from backend.nifty_candles import normalize_upstox_candles, validate_normalized_interval
+
+            interval = request.args.get("interval", "1minute")
+            intraday = request.args.get("intraday") == "1"
+            normalized = request.args.get("normalized") == "1"
+            if normalized:
+                validate_normalized_interval(interval, intraday=intraday)
             key = resolve_upstox_key(instrument, creds)
-            return fetch_upstox_candles(
-                key, interval=request.args.get("interval", "1minute"),
+            payload = fetch_upstox_candles(
+                key, interval=interval,
                 to_date=request.args.get("to"), from_date=request.args.get("from"),
-                access_token=creds["access_token"], intraday=request.args.get("intraday") == "1")
+                access_token=creds["access_token"], intraday=intraday)
+            if normalized:
+                return normalize_upstox_candles(payload, key, interval, intraday=intraday)
+            return payload
 
         return _upstox_call_json(candles)
 

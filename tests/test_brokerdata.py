@@ -275,6 +275,27 @@ class TestBrokerEndpoints(unittest.TestCase):
             self.assertEqual(fetch.call_args.args[0], "NSE_INDEX|Nifty 50")
             self.assertTrue(fetch.call_args.kwargs["intraday"])
 
+    def test_upstox_normalized_candle_endpoint(self):
+        self.client.put("/api/broker-credentials", json={"provider": "upstox", "access_token": "token"})
+        raw = {"status": "success", "data": {"candles": [
+            ["2024-01-02T09:15:00+05:30", 100, 105, 98, 101, 42, 0],
+        ]}}
+        url = "/api/brokers/upstox/candles?symbol=NIFTY&interval=5minute"
+        with patch("brokerdata.fetch_upstox_candles", return_value=raw) as fetch:
+            self.assertEqual(self.client.get(url).get_json(), raw)
+            response = self.client.get(url + "&normalized=1")
+            self.assertEqual(response.status_code, 200)
+            data = response.get_json()["data"]
+            self.assertEqual(data["candles"][0]["close"], 101)
+            self.assertTrue(data["completed_only"])
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertEqual(fetch.call_args.kwargs["access_token"], "token")
+            self.assertNotIn("token", str(data))
+        with patch("brokerdata.fetch_upstox_candles") as fetch:
+            invalid = self.client.get("/api/brokers/upstox/candles?symbol=NIFTY&normalized=1")
+            self.assertEqual(invalid.status_code, 400)
+            fetch.assert_not_called()
+
     def test_upstox_stream_stops_on_disconnect(self):
         self.client.put("/api/broker-credentials", json={"provider": "upstox", "access_token": "token"})
         started = threading.Event()
