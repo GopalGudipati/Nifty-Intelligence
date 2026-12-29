@@ -1,9 +1,11 @@
 """NIFTY 50 intraday prediction workflow and immutable snapshot persistence."""
 
+import math
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from backend.nifty_logic import NiftySignals, score_nifty_intraday
+from backend.upstox_readiness import validate_nifty_readiness
 
 IST = timezone(timedelta(hours=5, minutes=30))
 HORIZON_MINUTES = {"15m": 15, "30m": 30, "60m": 60}
@@ -37,6 +39,33 @@ def compute_eval_timestamp(origin_ist: datetime, horizon: str) -> datetime:
             f"horizon {horizon} would extend past 15:30 IST; use 'close' instead"
         )
     return eval_dt
+
+
+def score_live_nifty_intraday(
+    signals: NiftySignals, *, spot: dict, options: dict, session: dict, now: datetime,
+) -> dict:
+    """Guard a prospective live score; never persist or accept HTTP-supplied evidence.
+
+    This is not the production feature pipeline: callers must construct signals
+    from point-in-time verified inputs. The historical research path is unchanged.
+    """
+    gate = validate_nifty_readiness(spot, options, session, now=now)
+    if not gate["data_valid"]:
+        return gate
+    values = (signals.spot_price, signals.ema_fast, signals.ema_slow, signals.rsi,
+              signals.atr_pct, signals.pcr_change)
+    try:
+        valid = all(not isinstance(value, bool) and math.isfinite(value) for value in values)
+    except (TypeError, OverflowError):
+        valid = False
+    if (not signals.data_valid or not valid or signals.spot_price != spot["price"]
+            or signals.ema_fast <= 0 or signals.ema_slow <= 0 or not 0 <= signals.rsi <= 100
+            or signals.atr_pct < 0
+            or type(signals.oi_bullish_score) is not int or not -3 <= signals.oi_bullish_score <= 3
+            or type(signals.structure_score) is not int or not -2 <= signals.structure_score <= 2
+            or not isinstance(signals.higher_highs_lows, bool) or not isinstance(signals.lower_highs_lows, bool)):
+        return {"data_valid": False, "classification": "NO_SIGNAL", "reason": "invalid or mismatched live features"}
+    return {**score_nifty_intraday(signals), "data_valid": True, "skew_seconds": gate["skew_seconds"]}
 
 
 def generate_and_save_prediction(

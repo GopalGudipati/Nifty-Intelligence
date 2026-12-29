@@ -169,6 +169,12 @@ class TestBrokerProviders(unittest.TestCase):
         chain = fetch_upstox_option_chain("NIFTY", {"access_token": "t"}, transport=transport)
         self.assertEqual(chain["expiry"], expiry)
         self.assertEqual(chain["pcr"], 2)
+        self.assertEqual(chain["underlying_instrument"], key)
+        self.assertIsNone(chain["source_ts"])
+        self.assertFalse(chain["timestamp_verified"])
+        self.assertTrue(chain["display_only"])
+        self.assertEqual(chain["freshness_state"], "unavailable")
+        self.assertEqual(chain["receive_ts"], chain["fetched_at"])
         self.assertEqual(chain["calls"][0]["oi_change"], 10)
         self.assertEqual(chain["puts"][0]["oi_change"], -20)
         self.assertEqual(chain["calls"][0]["implied_volatility_pct"], 15.2)
@@ -361,8 +367,26 @@ class TestBrokerEndpoints(unittest.TestCase):
                 self.assertEqual(response.headers["Cache-Control"], "no-store")
                 self.assertEqual(reconcile.call_args.args[1], 0)
                 self.assertEqual(reconcile.call_args.kwargs["subscribed"], ["NSE_INDEX|Nifty 50"])
+            self.assertEqual(self.client.post("/api/brokers/upstox/stream/readiness", json={
+                "user_id": 999, "options": {"timestamp_verified": True},
+            }).status_code, 400)
+            self.assertEqual(self.client.post("/api/brokers/upstox/stream/readiness", json={"expiry": "bad"}).status_code, 400)
+            with patch("backend.upstox_readiness.check_stream_readiness", return_value={
+                "data_valid": False, "classification": "NO_SIGNAL", "reason": "unverified timestamp",
+            }) as check:
+                response = self.client.post("/api/brokers/upstox/stream/readiness", json={})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.get_json()["classification"], "NO_SIGNAL")
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+                self.assertEqual(check.call_args.args[0]["access_token"], "token")
+                self.assertIn("observations", check.call_args.kwargs["snapshot"]())
+            with patch("backend.upstox_readiness.check_stream_readiness", side_effect=BrokerError("rate limit reached")):
+                response = self.client.post("/api/brokers/upstox/stream/readiness", json={})
+                self.assertEqual(response.status_code, 429)
+                self.assertEqual(response.get_json()["classification"], "NO_SIGNAL")
             self.client.post("/api/brokers/upstox/disconnect")
             self.assertTrue(instances[0].closed)
+            self.assertEqual(self.client.post("/api/brokers/upstox/stream/readiness", json={}).get_json()["classification"], "NO_SIGNAL")
             self.assertFalse(self.client.get("/api/brokers/upstox/stream").get_json()["running"])
             self.assertEqual(self.client.post("/api/brokers/upstox/stream/reconcile", json={}).status_code, 409)
         self.assertEqual(self.client.post("/api/brokers/upstox/stream",
