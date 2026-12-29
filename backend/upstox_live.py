@@ -1,0 +1,234 @@
+"""User-local V3 quote projection and sampled, non-authoritative candle windows."""
+
+import math
+import threading
+from collections.abc import Callable
+from datetime import UTC, datetime, time, timedelta
+from typing import Any
+
+from backend.brokerdata import BrokerAuthError, BrokerError, BrokerInputError, fetch_upstox_candles
+from backend.db import Store
+from backend.nifty_candles import IST, normalize_upstox_candles
+from backend.nifty_feed import DEFAULT_MAX_STALE_SECONDS, NIFTY_SPOT_INSTRUMENT, validate_nifty_live_inputs
+from backend.upstox_history import MAX_REQUESTS_PER_PAGE, history_key
+
+SAMPLE_MINUTES = (5, 15)
+MAX_WINDOWS_PER_INTERVAL = 6
+
+
+def _ltpc(feed: object) -> dict:
+    if not isinstance(feed, dict):
+        return {}
+    candidates = [feed]
+    for name in ("firstLevelWithGreeks", "fullFeed"):
+        value = feed.get(name)
+        if isinstance(value, dict):
+            candidates.append(value)
+            for nested in ("marketFF", "indexFF"):
+                if isinstance(value.get(nested), dict):
+                    candidates.append(value[nested])
+    for candidate in candidates:
+        value = candidate.get("ltpc")
+        if isinstance(value, dict):
+            return value
+    return {}
+
+
+def _observation(key: str, feed: object, received: datetime) -> dict | None:
+    tick = _ltpc(feed)
+    price, stamp = tick.get("ltp"), tick.get("ltt")
+    if isinstance(price, bool) or not isinstance(price, (int, float)):
+        return None
+    if isinstance(stamp, bool) or not isinstance(stamp, (str, int)):
+        return None
+    try:
+        if not math.isfinite(price) or price <= 0:
+            return None
+        millis = int(stamp)
+        if millis <= 0:
+            return None
+        source = datetime.fromtimestamp(millis / 1000, UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
+    if not 0 <= (received - source).total_seconds() <= DEFAULT_MAX_STALE_SECONDS:
+        return None
+    local = source.astimezone(IST)
+    if local.weekday() >= 5 or not time(9, 15) <= local.time() < time(15, 30):
+        return None
+    return {
+        "instrument": key, "price": float(price), "source": "upstox",
+        "source_ts": source.isoformat(), "receive_ts": received.astimezone(UTC).isoformat(),
+        "freshness_state": "live", "is_simulated": False,
+    }
+
+
+class LiveObservations:
+    """Thread-safe, per-generation observations. No simulated or inferred volume."""
+
+    def __init__(self, keys: list[str]) -> None:
+        self.keys = tuple(keys)
+        self._quotes: dict[str, dict] = {}
+        self._windows: dict[tuple[str, int], dict[str, dict]] = {}
+        self._lock = threading.Lock()
+        self._generation = 0
+
+    def reset(self) -> int:
+        """Forget interrupted windows and quotes; require fresh data after reconnect."""
+        with self._lock:
+            self._generation += 1
+            self._quotes.clear()
+            self._windows.clear()
+            return self._generation
+
+    def ingest(self, payload: object, *, received: datetime, generation: int) -> int:
+        if received.utcoffset() is None or not isinstance(payload, dict):
+            return 0
+        feeds = payload.get("feeds")
+        if not isinstance(feeds, dict):
+            return 0
+        accepted = 0
+        with self._lock:
+            if generation != self._generation:
+                return 0
+            for key in self.keys:
+                obs = _observation(key, feeds.get(key), received)
+                if obs is None:
+                    continue
+                previous = self._quotes.get(key)
+                if previous and obs["source_ts"] <= previous["source_ts"]:
+                    # Repeated snapshots are not new trades, and delayed packets
+                    # cannot rewrite the open/close of already observed windows.
+                    continue
+                self._quotes[key] = obs
+                accepted += 1
+                if key.startswith(("NSE_INDEX|", "NSE_EQ|")):
+                    self._aggregate(key, obs)
+        return accepted
+
+    def _aggregate(self, key: str, obs: dict) -> None:
+        local = datetime.fromisoformat(obs["source_ts"]).astimezone(IST)
+        opened = datetime.combine(local.date(), time(9, 15), IST)
+        for minutes in SAMPLE_MINUTES:
+            duration = timedelta(minutes=minutes)
+            start = opened + ((local - opened) // duration) * duration
+            stamp = start.astimezone(UTC).isoformat()
+            windows = self._windows.setdefault((key, minutes), {})
+            price = obs["price"]
+            row = windows.get(stamp)
+            if row is None:
+                windows[stamp] = {
+                    "instrument_key": key, "interval": f"{minutes}minute", "date": stamp,
+                    "candle_start": stamp, "candle_end": (start + duration).astimezone(UTC).isoformat(),
+                    "open": price, "high": price, "low": price, "close": price,
+                    "volume": None, "observations": 1,
+                    "source": "upstox_ws_sample", "coverage_verified": False,
+                    "needs_reconciliation": True,
+                }
+            else:
+                row["high"] = max(row["high"], price)
+                row["low"] = min(row["low"], price)
+                row["close"] = price
+                row["observations"] += 1
+            while len(windows) > MAX_WINDOWS_PER_INTERVAL:
+                del windows[min(windows)]
+
+    def snapshot(self, *, now: datetime, connected: bool) -> dict:
+        if now.utcoffset() is None:
+            raise ValueError("now must include a timezone")
+        local = now.astimezone(IST)
+        in_session = local.weekday() < 5 and time(9, 15) <= local.time() < time(15, 30)
+        with self._lock:
+            quotes: dict[str, dict] = {}
+            for key in self.keys:
+                row = self._quotes.get(key)
+                if row is None:
+                    quotes[key] = {"instrument": key, "freshness_state": "unavailable"}
+                    continue
+                quote = dict(row)
+                age = (now - datetime.fromisoformat(row["source_ts"])).total_seconds()
+                quote["age_seconds"] = round(age, 3)
+                if not connected or not in_session or not 0 <= age <= DEFAULT_MAX_STALE_SECONDS:
+                    quote["freshness_state"] = "stale"
+                quotes[key] = quote
+            samples = [dict(row) for windows in self._windows.values() for row in windows.values()
+                       if datetime.fromisoformat(row["candle_end"]) <= now]
+        spot = quotes.get(NIFTY_SPOT_INSTRUMENT, {})
+        # Individual option trades are not a verified synchronized options
+        # chain. Fail closed until the underlying/chain timestamp contract exists.
+        readiness = validate_nifty_live_inputs(spot, {}, now=now)
+        readiness["reason"] = (
+            "verified live NIFTY option-chain observation unavailable"
+            if spot.get("freshness_state") == "live" else "fresh NIFTY spot observation unavailable"
+        )
+        return {
+            "observations": quotes, "sampled_candles": samples,
+            "market_data_stale": not quotes or any(q["freshness_state"] != "live" for q in quotes.values()),
+            "nifty_readiness": readiness,
+        }
+
+
+def reconcile_session(
+    store: Store, user_id: int, creds: dict, *, keys: object, subscribed: list[str],
+    interval: str, samples: list[dict], now: datetime | None = None,
+    transport: Callable[..., Any] | None = None,
+) -> dict:
+    """Explicit, bounded current-day REST reconciliation; sampled bars never stored."""
+    if interval not in {"5minute", "15minute"}:
+        raise BrokerInputError("upstox: reconciliation requires 5minute or 15minute")
+    if not isinstance(keys, list) or not 1 <= len(keys) <= MAX_REQUESTS_PER_PAGE:
+        raise BrokerInputError("upstox: reconcile 1 to 3 subscribed NSE instruments per call")
+    instruments = [history_key(key) for key in keys]
+    if len(set(instruments)) != len(instruments) or any(key not in subscribed for key in instruments):
+        raise BrokerInputError("upstox: keys must be distinct subscribed instruments")
+    token = creds.get("access_token")
+    if not isinstance(token, str) or not token:
+        raise BrokerAuthError("upstox: reconnect before reconciliation")
+    reference = now or datetime.now(UTC)
+    if reference.utcoffset() is None:
+        raise ValueError("now must include a timezone")
+    session = reference.astimezone(IST).date().isoformat()
+    results: list[dict] = []
+    error: str | None = None
+    http_status = 200
+    for key in instruments:
+        try:
+            raw = fetch_upstox_candles(
+                key, interval=interval, access_token=token, intraday=True, transport=transport)
+            data = normalize_upstox_candles(raw, key, interval, intraday=True, now=now)["data"]
+            rows = data["candles"]
+            for row in rows:
+                if datetime.fromisoformat(row["candle_start"]).astimezone(IST).date().isoformat() != session:
+                    raise BrokerError("upstox: session changed during reconciliation")
+                if row["volume"] > 2**63 - 1:
+                    raise BrokerError("upstox: candle volume exceeds storage range")
+                row["session_date"] = session
+            counts = store.save_upstox_history(user_id, key, interval, rows, data["received_at"])
+        except BrokerAuthError:
+            error, http_status = "upstox: reconnect before reconciliation", 401
+            break
+        except BrokerError as exc:
+            error = str(exc)
+            http_status = 429 if "rate limit" in error.lower() else 502
+            break
+        except ValueError:
+            error, http_status = "conflicting historical candle; original cache retained", 409
+            break
+        index = {row["date"]: row for row in rows}
+        checks = []
+        for sample in samples:
+            if sample["instrument_key"] != key or sample["interval"] != interval:
+                continue
+            official = index.get(sample["date"])
+            if official is None:
+                match = "unavailable"
+            elif official["low"] <= sample["low"] <= sample["high"] <= official["high"]:
+                match = "sample_within_provider_range"
+            else:
+                match = "sample_range_mismatch"
+            checks.append({"date": sample["date"], "status": match})
+        results.append({
+            "instrument_key": key, "freshness_state": data["freshness_state"],
+            "observed_candles": len(rows), "sample_checks": checks, **counts,
+        })
+    return {"status": "blocked" if error else "complete", "error": error,
+            "http_status": http_status, "coverage_verified": False, "results": results}
