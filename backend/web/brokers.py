@@ -292,60 +292,88 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
             creds = broker_creds(uid, "upstox")
             keys = list(dict.fromkeys(resolve_upstox_key(x, creds) for x in symbols))
             stop_stream(uid)
+            from backend.feed import backoff_delay
+            from backend.upstox_live import LiveObservations
+
+            live = LiveObservations(keys)
+            max_retries = max(0, min(10, int(os.environ.get("STOCK_FEED_MAX_RETRIES", "10"))))
             state = {"symbols": keys, "connected": False, "running": True,
-                     "last_message_at": None, "last_error": None, "latest": {}}
+                     "last_message_at": None, "last_error": None, "latest": {},
+                     "live": live, "generation": 0, "attempts": 0,
+                     "backoff_s": 0.0, "reconnecting": False}
 
-            def on_message(payload):
-                if stream_states.get(uid) is not state:
-                    return
-                state["connected"] = True
-                state["last_message_at"] = datetime.now(UTC).isoformat()
-                state["latest"] = payload if isinstance(payload, dict) else {"raw": str(payload)}
-                publish_event({"type": "upstox_quote", "provider": "upstox",
-                               "data": state["latest"]}, user_id=uid)
+            def active(generation):
+                return (stream_states.get(uid) is state and state["running"]
+                        and state["generation"] == generation)
 
-            def on_error(_error):
+            def invalidate():
                 state["connected"] = False
-                state["last_error"] = "Upstox stream interrupted; reconnecting"
-
-            def on_close(*_args):
-                state["connected"] = False
-
-            state["attempts"] = 0
-            state["backoff_s"] = 0.0
-            state["reconnecting"] = False
+                state["generation"] = live.reset()
 
             def make_stream():
-                return UpstoxStream(creds["access_token"], on_message,
-                                    on_error, on_close)
+                generation = live.reset()
+                state["generation"] = generation
 
-            stream = make_stream()
-            state["stream"] = stream
+                def on_message(payload):
+                    if not active(generation):
+                        return
+                    received = datetime.now(UTC)
+                    state["connected"] = True
+                    state["reconnecting"] = False
+                    state["last_error"] = None
+                    state["last_message_at"] = received.isoformat()
+                    state["latest"] = payload if isinstance(payload, dict) else {"raw": str(payload)}
+                    live.ingest(payload, received=received, generation=generation)
+                    if active(generation):
+                        publish_event({"type": "upstox_quote", "provider": "upstox",
+                                       "data": state["latest"]}, user_id=uid)
+
+                def on_error(_error):
+                    if active(generation):
+                        state["last_error"] = "Upstox stream interrupted; reconnecting"
+                        invalidate()
+
+                def on_close(*_args):
+                    if active(generation):
+                        invalidate()
+
+                return UpstoxStream(creds["access_token"], on_message, on_error, on_close)
+
+            state["stream"] = make_stream()
             stream_states[uid] = state
-
-            from backend.feed import backoff_delay
-            max_retries = int(os.environ.get("STOCK_FEED_MAX_RETRIES", "10"))
 
             def run_stream():
                 attempts = 0
                 while stream_states.get(uid) is state and state["running"]:
+                    current_stream = state["stream"]
                     try:
-                        current_stream = state.get("stream") or make_stream()
                         current_stream.start(keys)
-                    except Exception as exc:  # noqa: BLE001 - background provider boundary
-                        on_error(exc)
+                    except Exception:  # background provider boundary
+                        state["last_error"] = "Upstox stream interrupted; reconnecting"
+                    finally:
+                        # SDK connect is blocking. Treat even a silent return as
+                        # termination; invalidate the old generation before retry.
+                        if stream_states.get(uid) is state:
+                            invalidate()
+                        try:
+                            current_stream.close()
+                        except Exception:
+                            pass
                     if stream_states.get(uid) is not state or not state["running"]:
                         break
                     attempts += 1
                     state["attempts"] = attempts
                     if attempts > max_retries:
                         state["reconnecting"] = False
+                        state["running"] = False
+                        state["last_error"] = "Upstox stream retry limit reached; reconnect manually"
                         break
                     delay = backoff_delay(attempts)
                     state["backoff_s"] = round(delay, 3)
                     state["reconnecting"] = True
                     deadline = time.monotonic() + delay
-                    while stream_states.get(uid) is state and time.monotonic() < deadline:
+                    while (stream_states.get(uid) is state and state["running"]
+                           and time.monotonic() < deadline):
                         time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
                     if stream_states.get(uid) is state and state["running"]:
                         state["stream"] = make_stream()
@@ -361,17 +389,43 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
     def api_upstox_stream_status():
         state = stream_states.get(current_user_id())
         if not state:
-            return jsonify(running=False, connected=False, symbols=[])
-        from backend.feed import feed_stale
+            return jsonify(running=False, connected=False, symbols=[], stale=True,
+                           market_data_stale=True, observations={}, sampled_candles=[],
+                           nifty_readiness={"data_valid": False, "classification": "NO_SIGNAL",
+                                            "reason": "Upstox stream not running"})
+        projected = state["live"].snapshot(now=datetime.now(UTC), connected=state["connected"])
         return jsonify(running=state["running"], connected=state["connected"],
                        symbols=state["symbols"],
                        last_message_at=state["last_message_at"],
                        last_error=state["last_error"], latest=state["latest"],
-                       stale=feed_stale(state.get("last_message_at"),
-                                        float(os.environ.get("STOCK_FEED_STALE_S", "30"))),
+                       stale=projected["market_data_stale"],
                        reconnecting=bool(state.get("reconnecting")),
                        attempts=int(state.get("attempts") or 0),
-                       backoff_s=float(state.get("backoff_s") or 0.0))
+                       backoff_s=float(state.get("backoff_s") or 0.0), **projected)
+
+    @bp.post("/api/brokers/upstox/stream/reconcile")
+    def api_upstox_stream_reconcile():
+        from backend.brokerdata import BrokerError
+        from backend.upstox_live import reconcile_session
+
+        uid = current_user_id()
+        state = stream_states.get(uid)
+        if not state:
+            return jsonify(error="start the Upstox stream before reconciliation"), 409
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get("interval"), str):
+            return jsonify(error="interval and instrument_keys are required"), 400
+        try:
+            creds = broker_creds(uid, "upstox")
+            snapshot = state["live"].snapshot(now=datetime.now(UTC), connected=state["connected"])
+            result = reconcile_session(
+                store, uid, creds, keys=data.get("instrument_keys"), subscribed=state["symbols"],
+                interval=data["interval"], samples=snapshot["sampled_candles"])
+            return jsonify(result), result["http_status"]
+        except BrokerError as exc:
+            return _upstox_error(exc)
+        except Exception:
+            return jsonify(error="Upstox reconciliation failed"), 502
 
     @bp.delete("/api/brokers/upstox/stream")
     def api_upstox_stream_stop():

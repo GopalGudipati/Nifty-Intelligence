@@ -156,6 +156,7 @@ ENDPOINTS = [
     ("BrokerData", "GET", "/api/brokers/upstox/candles/cache", "Read own historical candles by instrument, interval and date range"),
     ("BrokerData", "POST", "/api/brokers/upstox/stream", "Start Upstox live market stream"),
     ("BrokerData", "GET", "/api/brokers/upstox/stream", "Upstox live stream status"),
+    ("BrokerData", "POST", "/api/brokers/upstox/stream/reconcile", "Reconcile sampled windows with completed Upstox intraday candles"),
     ("BrokerData", "DELETE", "/api/brokers/upstox/stream", "Stop Upstox live market stream"),
     ("Data", "POST", "/api/data/bhavcopy", "Import one day of official NSE/BSE bhavcopy EOD bars into the price cache"),
     ("Fundamentals", "GET", "/api/stocks/<symbol>/quarterly", "Quarterly statements history (cached)"),
