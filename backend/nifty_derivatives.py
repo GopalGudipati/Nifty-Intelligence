@@ -7,7 +7,14 @@ from collections.abc import Callable
 from datetime import UTC, datetime, time
 from typing import Any, TypedDict
 
-from backend.brokerdata import BrokerAuthError, BrokerError, BrokerInputError, _upstox_date, _upstox_key, _upstox_request
+from backend.brokerdata import (
+    BrokerAuthError,
+    BrokerError,
+    BrokerInputError,
+    _upstox_date,
+    _upstox_key,
+    _upstox_request,
+)
 from backend.db import Store
 from backend.nifty_candles import IST
 from backend.nifty_feed import DEFAULT_MAX_SKEW_SECONDS, DEFAULT_MAX_STALE_SECONDS, NIFTY_SPOT_INSTRUMENT
