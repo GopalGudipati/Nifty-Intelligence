@@ -114,6 +114,11 @@ class TestNiftyFeed(unittest.TestCase):
                 self.assertTrue(result["reason"])
         self.assertFalse(validate_nifty_live_inputs(spot | {"freshness_state": "stale"},
                                                     options, now=now)["data_valid"])
+        for invalid_price in (None, "25850", True):
+            with self.subTest(price=invalid_price):
+                result = validate_nifty_live_inputs(spot | {"price": invalid_price}, options, now=now)
+                self.assertFalse(result["data_valid"])
+                self.assertEqual(result["classification"], "NO_SIGNAL")
 
     def test_db_creates_nifty_tables_idempotently(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -118,8 +118,11 @@ def validate_nifty_live_inputs(
             raise NiftyFeedError("options input is not live")
         if spot.get("freshness_state") != "live":
             raise NiftyFeedError("spot input is not live")
+        price = spot.get("price")
+        if isinstance(price, bool) or not isinstance(price, (int, float)):
+            raise NiftyFeedError("price must be a positive finite number")
         observation = validate_nifty_observation(
-            spot.get("instrument", ""), spot.get("price"),
+            spot.get("instrument", ""), price,
             spot.get("source_ts", ""), spot.get("receive_ts", ""), spot.get("source", ""),
             is_simulated=bool(spot.get("is_simulated")), now=ref,
         )
