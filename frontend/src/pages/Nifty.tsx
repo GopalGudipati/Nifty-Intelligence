@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { PriceChart } from "@/components/charts/PriceChart";
-import { Async, Change, DataTable, Page, Section, Segmented, Signal, Stats, Toolbar } from "@/components/shared";
+import { Action, Async, Change, DataTable, Page, Section, Segmented, Select, Signal, Stats, Toolbar } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useApi } from "@/lib/api";
+import { api, qs, queryClient, useApi, type Json } from "@/lib/api";
 import { smaValues } from "@/lib/charts/indicators";
 import type { Bar } from "@/lib/charts/engine";
 import { money, pct } from "@/lib/format";
@@ -17,8 +17,32 @@ export default function Nifty() {
   const [type, setType] = useState("candles");
   const [bar, setBar] = useState<Bar | null>(null);
   const quote = useApi("/api/stocks/NIFTY", { every: 10_000 });
-  const history = useApi(`/api/stocks/NIFTY/history?range=${range}&format=ohlc&agg=day`, { keep: true });
-  const prediction = useApi("/api/stocks/NIFTY/prediction");
+  const history = useApi(`/api/stocks/NIFTY/history?range=${range}&format=ohlc&agg=${range === "1D" ? "intraday" : "day"}`, { keep: true });
+  const [predData, setPredData] = useState<Json | null>(null);
+  const [predLoading, setPredLoading] = useState(false);
+  const [predError, setPredError] = useState<string | null>(null);
+  const generatePrediction = async () => {
+    setPredLoading(true);
+    setPredError(null);
+    try {
+      setPredData(await api.get("/api/stocks/NIFTY/prediction"));
+    } catch (e) {
+      setPredError(e instanceof Error ? e.message : "Failed to generate prediction");
+    } finally {
+      setPredLoading(false);
+    }
+  };
+  const [expiry, setExpiry] = useState("");
+  const chainUrl = `/api/indices/NIFTY/options/chain?${qs({ provider: "upstox", expiry })}`;
+  const chainQ = useApi(chainUrl);
+  const chain = chainQ.data?.chain ?? {};
+  const chainRows = useMemo(() => {
+    const map = new Map<number, Json>();
+    for (const c of chain.calls ?? []) map.set(c.strike, { strike: c.strike, call: c, put: {} });
+    for (const p of chain.puts ?? []) map.set(p.strike, { strike: p.strike, call: {}, ...map.get(p.strike), put: p });
+    return [...map.values()].sort((a, b) => a.strike - b.strike);
+  }, [chain]);
+  const expiries: string[] = chain.expiries ?? (chain.expiry ? [chain.expiry] : []);
   const breadth = useApi("/api/market-breadth?market=IN");
   const series: Bar[] = history.data?.series ?? NONE;
   const lines = useMemo(() => [{ values: smaValues(series.map((p) => p.close), 50), color: "#388bfd", label: "SMA50" }], [series]);
@@ -34,17 +58,31 @@ export default function Nifty() {
         ]} />
       )}</Async>
       <Section title="Price" actions={<>
-        <Segmented label="Range" options={["1M", "6M", "1Y", "5Y"]} value={range} onValue={setRange} />
+        <Segmented label="Range" options={["1D", "1W", "1M", "6M", "1Y", "5Y"]} value={range} onValue={setRange} />
         <Segmented label="Chart type" options={[["candles", "Candles"], ["line", "Line"]]} value={type} onValue={setType} />
       </>}>
         <Async q={history} rows={8}>{() => <PriceChart symbol="NIFTY" series={series} type={type} lines={lines} onHover={setBar} />}</Async>
         <Toolbar className="min-h-5 text-muted-foreground tabular-nums">{bar ? `${bar.date}: open ${money(bar.open, "INR")}, high ${money(bar.high, "INR")}, low ${money(bar.low, "INR")}, close ${money(bar.close, "INR")}` : "Point at the chart to read a day's prices."}</Toolbar>
       </Section>
-      <Section title="Forecast" description="Statistical estimate from past prices, with an 80% range. Not financial advice.">
-        <Async q={prediction}>{(p) => <DataTable rows={p.predictions} rowKey={(r) => r.horizon_days} columns={[
+      <Section title="Forecast" description="Click Generate to compute NIFTY 50 predictions on demand. Not financial advice." actions={
+        <Button onClick={generatePrediction} disabled={predLoading}>{predLoading ? "Generating…" : "Generate"}</Button>
+      }>
+        {predError && <p className="text-sm text-destructive">{predError}</p>}
+        {!predData && !predLoading && !predError && <p className="text-sm text-muted-foreground">Click Generate to run the NIFTY 50 forecast.</p>}
+        {predData && <DataTable rows={predData.predictions} rowKey={(r) => r.horizon_days} columns={[
           { head: "Horizon", cell: (r) => `${r.horizon_days}d` }, { head: "Predicted", cell: (r) => money(r.predicted_price, "INR") }, { head: "Change", cell: (r) => <Change value={r.change_pct} /> },
-          { head: "80% range", cell: (r) => `${money(r.low, "INR")} – ${money(r.high, "INR")}` }, { head: "Signal", cell: (r) => <Signal value={p.signals[String(r.horizon_days)]} /> },
-          { head: "Past directional accuracy", cell: (r) => pct(p.backtest.ensemble_by_horizon?.[r.horizon_days]?.directional_accuracy_pct) },
+          { head: "80% range", cell: (r) => `${money(r.low, "INR")} – ${money(r.high, "INR")}` }, { head: "Signal", cell: (r) => <Signal value={predData.signals?.[String(r.horizon_days)] ?? predData.signal} /> },
+          { head: "Past directional accuracy", cell: (r) => pct(predData.backtest?.ensemble_by_horizon?.[r.horizon_days]?.directional_accuracy_pct) },
+        ]} />}
+      </Section>
+      <Section title="NIFTY 50 Option Chain (Upstox)" actions={<>
+        {expiries.length > 0 && <Select aria-label="Expiry" className="w-36" options={expiries} value={chain.expiry} onValue={setExpiry} />}
+        <Action run={async () => { queryClient.setQueryData([chainUrl], await api.post(chainUrl.replace("/chain?", "/chain/refresh?"))); return "Chain refreshed."; }}>Refresh chain</Action>
+      </>}>
+        <Async q={chainQ} rows={6}>{() => <DataTable rows={chainRows} rowKey={(r) => r.strike} empty="Connect Upstox in Settings to load NIFTY option chain." columns={[
+          { head: "Call OI", cell: (r) => r.call?.open_interest ?? "—" }, { head: "Call LTP", cell: (r) => r.call?.last_price ?? "—" },
+          { head: "Strike", cell: (r) => r.strike },
+          { head: "Put LTP", cell: (r) => r.put?.last_price ?? "—" }, { head: "Put OI", cell: (r) => r.put?.open_interest ?? "—" },
         ]} />}</Async>
       </Section>
       <Section title="India market breadth">
