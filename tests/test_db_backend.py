@@ -114,6 +114,21 @@ class PostgresParityTests(unittest.TestCase):
             self.skipTest("psycopg is not installed")
         self.store = PostgresStore(PG_URL)
 
+    def test_upstox_derivative_snapshot_parity(self):
+        uid = self.store.create_user("pg_derivative_parity", "hash")
+        key = "NSE_INDEX|Nifty 50"
+        origin = "2026-12-29T04:30:00.000000+00:00"
+        snapshot = {"snapshot_id": "parity", "underlying_instrument": key, "expiry": "2026-12-31",
+                    "available_at": origin, "production_eligible": False}
+        self.assertTrue(self.store.save_upstox_derivative_snapshot(uid, snapshot))
+        self.assertFalse(self.store.save_upstox_derivative_snapshot(uid, snapshot))
+        self.assertEqual(self.store.latest_upstox_derivative_snapshot(uid, key, snapshot["expiry"], origin), snapshot)
+        self.assertIsNone(self.store.latest_upstox_derivative_snapshot(uid + 10000, key, snapshot["expiry"], origin))
+        self.assertIsNone(self.store.latest_upstox_derivative_snapshot(
+            uid, key, snapshot["expiry"], "2026-12-29T04:29:59.000000+00:00"))
+        with self.assertRaises(ValueError):
+            self.store.save_upstox_derivative_snapshot(uid, dict(snapshot, production_eligible=True))
+
     def test_upstox_history_cache_isolation_and_idempotency(self):
         user_id = self.store.create_user("pg_history_parity", "hash")
         key = "NSE_INDEX|Nifty 50"

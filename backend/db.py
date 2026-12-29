@@ -569,6 +569,17 @@ CREATE TABLE IF NOT EXISTS upstox_history_candles (
 );
 CREATE INDEX IF NOT EXISTS idx_upstox_history_session
     ON upstox_history_candles (user_id, instrument_key, interval, session_date);
+CREATE TABLE IF NOT EXISTS upstox_derivative_snapshots (
+    user_id INTEGER NOT NULL,
+    snapshot_id TEXT NOT NULL,
+    instrument_key TEXT NOT NULL,
+    expiry TEXT NOT NULL,
+    available_at TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (user_id, snapshot_id)
+);
+CREATE INDEX IF NOT EXISTS idx_upstox_derivative_latest
+    ON upstox_derivative_snapshots (user_id, instrument_key, expiry, available_at);
 """
 
 # User-content tables that will be scoped to a workspace. Account, auth,
@@ -2974,6 +2985,36 @@ class Store:
             conn.execute(
                 "DELETE FROM broker_credentials WHERE user_id = ? AND provider = ?",
                 (user_id, provider))
+
+    def save_upstox_derivative_snapshot(self, user_id: int, snapshot: dict) -> bool:
+        """Append a private capture; identical retries are idempotent."""
+        payload = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO upstox_derivative_snapshots "
+                "(user_id, snapshot_id, instrument_key, expiry, available_at, payload_json) "
+                "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (user_id, snapshot_id) DO NOTHING",
+                (user_id, snapshot["snapshot_id"], snapshot["underlying_instrument"],
+                 snapshot["expiry"], snapshot["available_at"], payload))
+            if cur.rowcount == 1:
+                return True
+            row = conn.execute(
+                "SELECT payload_json FROM upstox_derivative_snapshots WHERE user_id = ? AND snapshot_id = ?",
+                (user_id, snapshot["snapshot_id"])).fetchone()
+            if row is None or row[0] != payload:
+                raise ValueError("derivative snapshot identity conflict")
+            return False
+
+    def latest_upstox_derivative_snapshot(self, user_id: int, instrument_key: str,
+                                          expiry: str, origin: str) -> dict | None:
+        """Read only captures available to this user by the requested origin."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM upstox_derivative_snapshots "
+                "WHERE user_id = ? AND instrument_key = ? AND expiry = ? AND available_at <= ? "
+                "ORDER BY available_at DESC, snapshot_id DESC LIMIT 1",
+                (user_id, instrument_key, expiry, origin)).fetchone()
+        return json.loads(row[0]) if row is not None else None
 
     def save_upstox_history(self, user_id: int, instrument_key: str, interval: str,
                             rows: list[dict], received_at: str) -> dict[str, int]:

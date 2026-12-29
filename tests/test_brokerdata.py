@@ -200,6 +200,28 @@ class TestBrokerEndpoints(unittest.TestCase):
                                  start_live=False, auth_required=False,
                                  broker_fetcher=fake_fetch).test_client()
 
+    def test_private_derivatives_routes(self):
+        path = "/api/brokers/upstox/derivatives/snapshot"
+        expiry = "2026-12-31"
+        origin = "2026-12-29T04:30:00+00:00"
+        self.client.put("/api/broker-credentials", json={"provider": "upstox", "access_token": "token"})
+        self.assertEqual(self.client.post(path, json={"expiry": expiry, "user_id": 99}).status_code, 400)
+        self.assertEqual(self.client.get(path, query_string={"expiry": expiry}).status_code, 400)
+        with patch("backend.nifty_derivatives.capture_derivatives", return_value={"production_eligible": False}) as fn:
+            response = self.client.post(path, json={"expiry": expiry})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertEqual(fn.call_args.args[1], 0)
+            self.assertEqual(fn.call_args.args[2]["access_token"], "token")
+            self.assertFalse(response.get_json()["production_eligible"])
+        with patch("backend.nifty_derivatives.read_derivatives", return_value={"status": "unavailable"}) as fn:
+            response = self.client.get(path, query_string={"expiry": expiry, "origin": origin})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertEqual(fn.call_args.args[1:], (0, expiry, origin))
+        with patch("backend.nifty_derivatives.capture_derivatives", side_effect=BrokerError("upstox: rate limit reached")):
+            self.assertEqual(self.client.post(path, json={"expiry": expiry}).status_code, 429)
+
     def test_credentials_flow_and_quote(self):
         notcfg = self.client.get("/api/broker-quote?symbol=AAPL").get_json()
         self.assertFalse(notcfg["configured"])
