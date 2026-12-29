@@ -552,6 +552,23 @@ CREATE TABLE IF NOT EXISTS nifty_prediction_outcomes (
     failure_tag TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS upstox_history_candles (
+    user_id INTEGER NOT NULL,
+    instrument_key TEXT NOT NULL,
+    interval TEXT NOT NULL,
+    candle_key TEXT NOT NULL,
+    session_date TEXT NOT NULL,
+    candle_start TEXT NOT NULL,
+    open DOUBLE PRECISION NOT NULL,
+    high DOUBLE PRECISION NOT NULL,
+    low DOUBLE PRECISION NOT NULL,
+    close DOUBLE PRECISION NOT NULL,
+    volume BIGINT NOT NULL,
+    received_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, instrument_key, interval, candle_key)
+);
+CREATE INDEX IF NOT EXISTS idx_upstox_history_session
+    ON upstox_history_candles (user_id, instrument_key, interval, session_date);
 """
 
 # User-content tables that will be scoped to a workspace. Account, auth,
@@ -2957,6 +2974,49 @@ class Store:
             conn.execute(
                 "DELETE FROM broker_credentials WHERE user_id = ? AND provider = ?",
                 (user_id, provider))
+
+    def save_upstox_history(self, user_id: int, instrument_key: str, interval: str,
+                            rows: list[dict], received_at: str) -> dict[str, int]:
+        """Persist a normalized historical chunk atomically; never rewrite a bar.
+
+        Identical retries are idempotent. A differing provider revision raises
+        a conflict and rolls back the whole chunk; revision handling is explicit
+        future work. Receipt time records first ingestion, not historical availability.
+        """
+        inserted = 0
+        with self._connect() as conn:
+            for row in rows:
+                values = (row["session_date"], row["candle_start"], row["open"],
+                          row["high"], row["low"], row["close"], row["volume"])
+                key = (user_id, instrument_key, interval, row["date"])
+                cur = conn.execute(
+                    "INSERT INTO upstox_history_candles "
+                    "(user_id, instrument_key, interval, candle_key, session_date, "
+                    "candle_start, open, high, low, close, volume, received_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT (user_id, instrument_key, interval, candle_key) DO NOTHING",
+                    (*key, *values, received_at))
+                if cur.rowcount == 1:
+                    inserted += 1
+                    continue
+                existing = conn.execute(
+                    "SELECT session_date, candle_start, open, high, low, close, volume "
+                    "FROM upstox_history_candles WHERE user_id = ? AND instrument_key = ? "
+                    "AND interval = ? AND candle_key = ?", key).fetchone()
+                if existing is None or tuple(existing[i] for i in range(len(values))) != values:
+                    raise ValueError("conflicting historical candle; original cache retained")
+        return {"inserted": inserted, "unchanged": len(rows) - inserted}
+
+    def load_upstox_history(self, user_id: int, instrument_key: str, interval: str,
+                            from_date: str, to_date: str) -> list[dict]:
+        """Read this user's completed historical bars within inclusive session dates."""
+        with self._connect() as conn:
+            return [dict(row) for row in conn.execute(
+                "SELECT candle_key AS date, session_date, candle_start, open, high, low, close, "
+                "volume, received_at FROM upstox_history_candles WHERE user_id = ? "
+                "AND instrument_key = ? AND interval = ? AND session_date BETWEEN ? AND ? "
+                "ORDER BY candle_key",
+                (user_id, instrument_key, interval, from_date, to_date))]
 
     # -- background jobs ---------------------------------------------------------
     def create_job(self, user_id, kind, payload):

@@ -152,6 +152,8 @@ ENDPOINTS = [
     ("BrokerData", "GET", "/api/brokers/upstox/positions", "Upstox open positions"),
     ("BrokerData", "GET", "/api/brokers/upstox/orders", "Upstox order history"),
     ("BrokerData", "GET", "/api/brokers/upstox/candles", "Upstox historical or intraday candles (intraday=1)"),
+    ("BrokerData", "POST", "/api/brokers/upstox/candles/backfill", "Bounded user-scoped historical candle backfill"),
+    ("BrokerData", "GET", "/api/brokers/upstox/candles/cache", "Read own historical candles by instrument, interval and date range"),
     ("BrokerData", "POST", "/api/brokers/upstox/stream", "Start Upstox live market stream"),
     ("BrokerData", "GET", "/api/brokers/upstox/stream", "Upstox live stream status"),
     ("BrokerData", "DELETE", "/api/brokers/upstox/stream", "Stop Upstox live market stream"),

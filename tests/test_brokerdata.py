@@ -296,6 +296,33 @@ class TestBrokerEndpoints(unittest.TestCase):
             self.assertEqual(invalid.status_code, 400)
             fetch.assert_not_called()
 
+    def test_upstox_historical_backfill_and_private_cached_read(self):
+        self.client.put("/api/broker-credentials", json={"provider": "upstox", "access_token": "token"})
+        key = "NSE_INDEX|Nifty 50"
+        raw = {"status": "success", "data": {"candles": [
+            ["2024-01-02T09:15:00+05:30", 100, 105, 98, 101, 42, 0],
+        ]}}
+        with patch("backend.upstox_history.fetch_upstox_candles", return_value=raw) as fetch:
+            response = self.client.post("/api/brokers/upstox/candles/backfill", json={
+                "instrument_keys": [key], "interval": "5minute", "from": "2024-01-02", "to": "2024-01-02",
+                "user_id": 999,
+            })
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.get_json()["results"][0]["inserted"], 1)
+            self.assertEqual(fetch.call_args.kwargs["access_token"], "token")
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertNotIn("token", response.get_data(as_text=True))
+            cached = self.client.get("/api/brokers/upstox/candles/cache", query_string={
+                "instrument_key": key, "interval": "5minute", "from": "2024-01-02", "to": "2024-01-02",
+                "user_id": 999,
+            })
+            self.assertEqual(cached.status_code, 200)
+            self.assertEqual(cached.get_json()["candles"][0]["close"], 101)
+            self.assertEqual(cached.headers["Cache-Control"], "no-store")
+            self.assertEqual(fetch.call_count, 1)
+        from db import Store
+        self.assertEqual(Store(self.db_path).load_upstox_history(999, key, "5minute", "2024-01-02", "2024-01-02"), [])
+
     def test_upstox_stream_stops_on_disconnect(self):
         self.client.put("/api/broker-credentials", json={"provider": "upstox", "access_token": "token"})
         started = threading.Event()

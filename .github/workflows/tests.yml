@@ -57,6 +57,7 @@ jobs:
           tests.test_mfa
           tests.test_nifty_feed
           tests.test_nifty_candles
+          tests.test_upstox_history
           tests.test_nifty_logic
           tests.test_nifty_workflow
           tests.test_nifty_evaluation
