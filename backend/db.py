@@ -580,6 +580,17 @@ CREATE TABLE IF NOT EXISTS upstox_derivative_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_upstox_derivative_latest
     ON upstox_derivative_snapshots (user_id, instrument_key, expiry, available_at);
+CREATE TABLE IF NOT EXISTS nifty_experiment_registry (
+    experiment_id TEXT PRIMARY KEY,
+    champion_version TEXT NOT NULL,
+    challenger_version TEXT NOT NULL,
+    feature_version TEXT NOT NULL,
+    dataset_version TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    evidence_sha256 TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 # User-content tables that will be scoped to a workspace. Account, auth,
@@ -3058,6 +3069,36 @@ class Store:
                 "AND instrument_key = ? AND interval = ? AND session_date BETWEEN ? AND ? "
                 "ORDER BY candle_key",
                 (user_id, instrument_key, interval, from_date, to_date))]
+
+    def save_nifty_experiment(self, manifest: dict) -> bool:
+        """Persist immutable champion-challenger experiment manifest."""
+        payload = json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO nifty_experiment_registry "
+                "(experiment_id, champion_version, challenger_version, feature_version, "
+                "dataset_version, decision, evidence_sha256, payload_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (experiment_id) DO NOTHING",
+                (manifest["experiment_id"], manifest["champion_version"],
+                 manifest["challenger_version"], manifest["feature_version"],
+                 manifest["dataset_version"], manifest["decision"],
+                 manifest["evidence_sha256"], payload))
+            if cur.rowcount == 1:
+                return True
+            row = conn.execute(
+                "SELECT payload_json FROM nifty_experiment_registry WHERE experiment_id = ?",
+                (manifest["experiment_id"],)).fetchone()
+            if row is None or row[0] != payload:
+                raise ValueError("conflicting experiment manifest; immutable record retained")
+            return False
+
+    def load_nifty_experiment(self, experiment_id: str) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM nifty_experiment_registry WHERE experiment_id = ?",
+                (experiment_id,)).fetchone()
+        return json.loads(row[0]) if row is not None else None
 
     # -- background jobs ---------------------------------------------------------
     def create_job(self, user_id, kind, payload):
