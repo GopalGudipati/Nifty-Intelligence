@@ -234,7 +234,7 @@ The project is co-developed for personal research:
 
 ### Next work, in order
 
-The active execution plan is the [seven-phase Upstox-only upgrade roadmap](docs/NIFTY-UPGRADE-ROADMAP.md), tracked in [#231](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/231). Start with #232; #179 is the final shadow audit, not an immediate next step. The priority summary below describes the same remaining gaps.
+The active execution plan is the [dependency-ordered seven-phase Upstox-only upgrade roadmap](docs/NIFTY-UPGRADE-ROADMAP.md#remaining-execution-sequence), tracked in [#231](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/231). Finish [#259](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/259) (existing PR #260, research-only), then [#262](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/262); follow each linked predecessor and reviewed exit gate before starting the next issue. The original #232–#237 tickets are closed implementation milestones, not proof of live validation. [#179](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/179) is the final shadow audit. The priority summary below describes the same remaining gaps.
 
 | Priority | Deliverable | Evidence required |
 |---|---|---|
