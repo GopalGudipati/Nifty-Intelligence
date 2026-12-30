@@ -154,6 +154,11 @@ Do not add these to the PR gate or wait on them casually:
 
 Use python -m unittest discover -s tests only for a planned full/nightly run.
 
+For Phase 2B derivatives and any NIFTY changes, additionally run
+`python -m unittest tests.test_nifty_derivatives` before the fast gate.
+The authoritative CI list includes this suite; include it in local coverage
+when reproducing the full required gate.
+
 ## 7. Implementation standards
 
 ### Database and migrations

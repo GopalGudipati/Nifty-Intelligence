@@ -151,6 +151,8 @@ ENDPOINTS = [
     ("BrokerData", "GET", "/api/brokers/upstox/holdings", "Upstox long-term holdings"),
     ("BrokerData", "GET", "/api/brokers/upstox/positions", "Upstox open positions"),
     ("BrokerData", "GET", "/api/brokers/upstox/orders", "Upstox order history"),
+    ("BrokerData", "POST", "/api/brokers/upstox/derivatives/snapshot", "Capture private research-only NIFTY derivatives"),
+    ("BrokerData", "GET", "/api/brokers/upstox/derivatives/snapshot", "Read own derivatives snapshot as of origin"),
     ("BrokerData", "GET", "/api/brokers/upstox/candles", "Upstox historical or intraday candles (intraday=1)"),
     ("BrokerData", "POST", "/api/brokers/upstox/candles/backfill", "Bounded user-scoped historical candle backfill"),
     ("BrokerData", "GET", "/api/brokers/upstox/candles/cache", "Read own historical candles by instrument, interval and date range"),
