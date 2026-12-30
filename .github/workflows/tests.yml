@@ -44,6 +44,7 @@ jobs:
           tests.test_auth
           tests.test_auth_api
           tests.test_backtest
+          tests.test_nifty_validation
           tests.test_billing
           tests.test_brokerdata
           tests.test_cache_eviction
