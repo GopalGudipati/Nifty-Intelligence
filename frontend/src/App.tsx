@@ -10,6 +10,7 @@ import { AuthPage } from "@/pages/Auth";
 const pages = {
   "/": lazy(() => import("@/pages/Market")),
   "/nifty": lazy(() => import("@/pages/Nifty")),
+  "/indices/options": lazy(() => import("@/pages/IndexOptions")),
   "/stock/:symbol": lazy(() => import("@/pages/stock/Stock")),
   "/predictions": lazy(() => import("@/pages/Predictions")),
   "/leaderboards": lazy(() => import("@/pages/Leaderboards")),
