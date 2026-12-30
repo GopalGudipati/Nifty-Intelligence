@@ -75,6 +75,14 @@ export default function Nifty() {
           { head: "Past directional accuracy", cell: (r) => pct(predData.backtest?.ensemble_by_horizon?.[r.horizon_days]?.directional_accuracy_pct) },
         ]} />}
       </Section>
+      <Section title="Intraday & Pre-Market Engines" description="Experimental engines (Pre-market gap, 15m/30m/60m intraday, Next-session close). Read-only paper mode." actions={
+        <Button asChild variant="outline"><Link to="/accuracy">Accuracy ledger</Link></Button>
+      }>
+        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <Badge variant="warning">Experimental · Uncalibrated</Badge>
+          <span>Engine A (Pre-market 8:45–9:15) · Engine B (15m / 30m / 60m) · Engine C (Next close)</span>
+        </div>
+      </Section>
       <Section title="NIFTY 50 Option Chain (Upstox)" actions={<>
         {expiries.length > 0 && <Select aria-label="Expiry" className="w-36" options={expiries} value={chain.expiry} onValue={setExpiry} />}
         <Action run={async () => { queryClient.setQueryData([chainUrl], await api.post(chainUrl.replace("/chain?", "/chain/refresh?"))); return "Chain refreshed."; }}>Refresh chain</Action>
