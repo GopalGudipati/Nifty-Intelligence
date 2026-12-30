@@ -26,6 +26,7 @@ ENDPOINTS = [
     ("Predictions", "GET", "/api/stocks/<symbol>/narrative?horizon=", "Grounded forecast narrative (local LLM opt-in, template fallback)"),
     ("Market", "GET", "/api/stocks/<symbol>/history?range=&format=&agg=", "Close or OHLC series (agg=week|month)"),
     ("Market", "GET", "/api/indices", "Headline indices + USD/INR (cached 5m)"),
+    ("Market", "GET", "/api/nifty/research-ux", "NIFTY prediction explanation, replay, and champion-challenger research summary"),
     ("Market", "GET", "/api/market-flows?days=", "FII/DII daily net flows (cached 5m)"),
     ("Market", "GET", "/api/sector-rotation?market=", "RRG-style sector rotation (RS ratio/momentum vs country basket)"),
     ("Market", "GET", "/api/market-status", "US/India open-closed status (weekend/holiday-aware)"),

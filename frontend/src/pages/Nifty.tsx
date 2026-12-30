@@ -44,6 +44,7 @@ export default function Nifty() {
   }, [chain]);
   const expiries: string[] = chain.expiries ?? (chain.expiry ? [chain.expiry] : []);
   const breadth = useApi("/api/market-breadth?market=IN");
+  const researchQ = useApi("/api/nifty/research-ux");
   const series: Bar[] = history.data?.series ?? NONE;
   const lines = useMemo(() => [{ values: smaValues(series.map((p) => p.close), 50), color: "#388bfd", label: "SMA50" }], [series]);
   return (
@@ -78,10 +79,30 @@ export default function Nifty() {
       <Section title="Intraday & Pre-Market Engines" description="Experimental engines (Pre-market gap, 15m/30m/60m intraday, Next-session close). Read-only paper mode." actions={
         <Button asChild variant="outline"><Link to="/accuracy">Accuracy ledger</Link></Button>
       }>
-        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground mb-3">
           <Badge variant="warning">Experimental · Uncalibrated</Badge>
           <span>Engine A (Pre-market 8:45–9:15) · Engine B (15m / 30m / 60m) · Engine C (Next close)</span>
         </div>
+        <Async q={researchQ} rows={2}>{(d) => (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-muted-foreground">
+            <div className="rounded-lg border p-3 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-foreground">Explanation ({d.explanation?.classification ?? "NO_SIGNAL"})</span>
+                <Badge variant="secondary">{d.explanation?.regime ?? "UNCLEAR"}</Badge>
+              </div>
+              <p>Uncertainty: {d.explanation?.uncertainty_reason ?? "NO_DATA_UNAVAILABLE"} · Version: {d.version}</p>
+              <p>Invalidation: {d.explanation?.invalidation_rule ?? "—"}</p>
+            </div>
+            <div className="rounded-lg border p-3 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-foreground">Replay &amp; Champion-Challenger</span>
+                <Badge variant="warning">{d.champion_challenger?.status ?? "BLOCKED"}</Badge>
+              </div>
+              <p>{d.replay?.label ?? "Historical Replay (Research Only)"}: {d.replay?.status ?? "unavailable"}</p>
+              <p>Matched origins: {d.champion_challenger?.matched_origins ?? 0} · Baseline delta: {d.champion_challenger?.baseline_delta_pts ?? "—"}</p>
+            </div>
+          </div>
+        )}</Async>
       </Section>
       <Section title="NIFTY 50 Option Chain (Upstox)" actions={<>
         {expiries.length > 0 && <Select aria-label="Expiry" className="w-36" options={expiries} value={chain.expiry} onValue={setExpiry} />}
