@@ -75,6 +75,7 @@ jobs:
           tests.test_paper_trades
           tests.test_planner
           tests.test_prediction
+          tests.test_nifty_engines
           tests.test_realdata
           tests.test_route_split
           tests.test_settings
