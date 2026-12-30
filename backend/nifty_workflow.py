@@ -16,14 +16,45 @@ class NiftyWorkflowError(ValueError):
     """Raised when an intraday prediction request is invalid or outside market rules."""
 
 
-def compute_eval_timestamp(origin_ist: datetime, horizon: str) -> datetime:
-    """Compute evaluation timestamp in IST and enforce 15:30 market-close rule."""
+def _parse_cal_ts(value: str, label: str) -> datetime:
+    parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    if parsed.utcoffset() is None:
+        raise NiftyWorkflowError(f"{label} must include timezone")
+    return parsed.astimezone(IST)
+
+
+def compute_eval_timestamp(
+    origin_ist: datetime,
+    horizon: str,
+    *,
+    session_calendar: dict | None = None,
+) -> datetime:
+    """Compute evaluation timestamp in IST and enforce session close/holiday rules."""
     if origin_ist.tzinfo is None:
         origin_ist = origin_ist.replace(tzinfo=IST)
     else:
         origin_ist = origin_ist.astimezone(IST)
 
-    market_close = origin_ist.replace(hour=15, minute=30, second=0, microsecond=0)
+    close_h, close_m = 15, 30
+    open_h, open_m = 9, 15
+    if session_calendar is not None:
+        avail_raw = session_calendar.get("available_at")
+        if avail_raw:
+            if _parse_cal_ts(str(avail_raw), "session_calendar.available_at") > origin_ist:
+                raise NiftyWorkflowError("calendar rule not yet available at origin")
+        if session_calendar.get("is_holiday"):
+            raise NiftyWorkflowError("market closed for official trading holiday")
+        if session_calendar.get("open_time"):
+            oh, om = str(session_calendar["open_time"]).split(":")
+            open_h, open_m = int(oh), int(om)
+        if session_calendar.get("close_time"):
+            ch, cm = str(session_calendar["close_time"]).split(":")
+            close_h, close_m = int(ch), int(cm)
+
+    market_open = origin_ist.replace(hour=open_h, minute=open_m, second=0, microsecond=0)
+    market_close = origin_ist.replace(hour=close_h, minute=close_m, second=0, microsecond=0)
+    if origin_ist < market_open and session_calendar is not None and session_calendar.get("special_session"):
+        raise NiftyWorkflowError("before special session open")
     if origin_ist >= market_close:
         raise NiftyWorkflowError("market is closed for same-session intraday predictions")
 
@@ -36,9 +67,56 @@ def compute_eval_timestamp(origin_ist: datetime, horizon: str) -> datetime:
     eval_dt = origin_ist + timedelta(minutes=HORIZON_MINUTES[horizon])
     if eval_dt > market_close:
         raise NiftyWorkflowError(
-            f"horizon {horizon} would extend past 15:30 IST; use 'close' instead"
+            f"horizon {horizon} would extend past {close_h:02d}:{close_m:02d} IST; use 'close' instead"
         )
     return eval_dt
+
+
+def resolve_next_session_and_expiry(
+    origin_ist: datetime,
+    *,
+    calendar_entries: list[dict],
+    require_official: bool = True,
+) -> dict:
+    """Resolve next trading session & active expiry strictly from as-of official entries."""
+    if origin_ist.tzinfo is None:
+        raise NiftyWorkflowError("origin_ist must be timezone-aware")
+    origin_local = origin_ist.astimezone(IST)
+    origin_date = origin_local.date().isoformat()
+    eligible: list[dict] = []
+    for entry in calendar_entries:
+        avail_dt = _parse_cal_ts(str(entry["available_at"]), "available_at")
+        eff_dt = _parse_cal_ts(str(entry["effective_at"]), "effective_at")
+        if avail_dt <= origin_local and eff_dt <= origin_local and entry.get("is_trading_day"):
+            if str(entry["session_date"]) > origin_date:
+                eligible.append(entry)
+    eligible.sort(key=lambda e: str(e["session_date"]))
+    if not eligible:
+        if require_official:
+            raise NiftyWorkflowError("missing official calendar entry for next session")
+        return {"session_date": None, "expiry_date": None, "special_session": False}
+    nxt = eligible[0]
+    return {
+        "session_date": nxt["session_date"],
+        "close_time": nxt["close_time"],
+        "expiry_date": nxt.get("expiry_date"),
+        "special_session": bool(nxt.get("special_session")),
+        "version": nxt["version"],
+    }
+
+
+def filter_corporate_actions_as_of(actions: list[dict], *, origin_ist: datetime) -> list[dict]:
+    """Return only corporate actions available & effective at or before origin_ist."""
+    if origin_ist.tzinfo is None:
+        raise NiftyWorkflowError("origin_ist must be timezone-aware")
+    origin_local = origin_ist.astimezone(IST)
+    out: list[dict] = []
+    for act in actions:
+        avail = _parse_cal_ts(str(act["available_at"]), "available_at")
+        eff = _parse_cal_ts(str(act["effective_at"]), "effective_at")
+        if avail <= origin_local and eff <= origin_local:
+            out.append(act)
+    return out
 
 
 def score_live_nifty_intraday(
