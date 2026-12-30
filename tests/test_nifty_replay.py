@@ -4,7 +4,6 @@ import unittest
 from datetime import datetime, timedelta
 
 from backend.nifty_replay import replay_session
-from backend.nifty_workflow import IST
 
 
 class TestNiftyReplay(unittest.TestCase):
@@ -29,11 +28,17 @@ class TestNiftyReplay(unittest.TestCase):
         self.assertEqual(r1["replay_sha256"], r2["replay_sha256"])
         self.assertFalse(r1["is_live_evidence"])
 
-        # Adding a future/late bar must not alter earlier origin step
-        late_bars = self._make_bars("2026-12-30", count=6, late_idx=1)
+        # Late bar 0 is unseen at step 0 (09:30)
+        late_bars = self._make_bars("2026-12-30", count=6, late_idx=0)
         r_late = replay_session(session_date="2026-12-30", candles=late_bars, step_minutes=15)
-        self.assertEqual(r_late["steps"][1]["classification"], "NO_SIGNAL")
-        self.assertEqual(r_late["steps"][1]["reason"], "intraday_gap")
+        self.assertEqual(r_late["steps"][0]["classification"], "NO_SIGNAL")
+        self.assertEqual(r_late["steps"][0]["reason"], "missing_bars_at_origin")
+
+        # Missing bar 1 creates an intraday gap at step 2 (10:00)
+        gap_bars = [b for idx, b in enumerate(bars) if idx != 1]
+        r_gap = replay_session(session_date="2026-12-30", candles=gap_bars, step_minutes=15)
+        self.assertEqual(r_gap["steps"][2]["classification"], "NO_SIGNAL")
+        self.assertEqual(r_gap["steps"][2]["reason"], "intraday_gap")
 
         hol = replay_session(session_date="2026-12-25", candles=bars, is_holiday=True)
         self.assertEqual(hol["status"], "NO_SIGNAL")
