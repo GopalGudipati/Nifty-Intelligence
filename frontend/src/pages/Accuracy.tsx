@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { Action, ApiForm, Async, DataTable, DownloadLink, MarketSelect, Muted, Page, Section, Select, Stats, Sym, SymbolField, type Column } from "@/components/shared";
+import { Badge } from "@/components/ui/badge";
 import { Canvas } from "@/components/shared/canvas";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { api, refresh, useApi, type Json } from "@/lib/api";
+import { api, qs, refresh, useApi, type Json, type NiftyEnginesResponse } from "@/lib/api";
 import { drawCalChart } from "@/lib/charts/panels";
 import { country, pct } from "@/lib/format";
 
@@ -61,6 +62,33 @@ function Relative({ market }: { market: string }) {
   </>;
 }
 
+function NiftyEnginesLedger() {
+  const [horizonFilter, setHorizonFilter] = useState("all");
+  const [regimeFilter, setRegimeFilter] = useState("all");
+  const q = useApi(`/api/nifty/engines?${qs({ horizon: horizonFilter, regime: regimeFilter })}`);
+  return (
+    <Section title="NIFTY Engines & Calibration Ledger" description="Separates real, simulated, and research-only records. Experimental engines remain uncalibrated until Phase 5 SHIP." actions={<>
+      <Select aria-label="Horizon" className="w-32" options={[["all", "All horizons"], ["open", "Pre-market"], ["30m", "30m"], ["next_close", "Next close"]]} value={horizonFilter} onValue={setHorizonFilter} />
+      <Select aria-label="Regime" className="w-36" options={[["all", "All regimes"], ["TRENDING_UP", "Trending Up"], ["SIDEWAYS", "Sideways"], ["HIGH_VOLATILITY", "High Vol"]]} value={regimeFilter} onValue={setRegimeFilter} />
+    </>}>
+      <Async q={q} rows={4}>{(raw) => { const d = raw as NiftyEnginesResponse; return <>
+        <div className="flex flex-wrap items-center gap-2 mb-3 text-sm">
+          <Badge variant={d.ledger.decision === "SHIP" ? "default" : "warning"}>Gate: {d.ledger.decision}</Badge>
+          <span className="text-muted-foreground">Real: {d.source_counts.real} · Simulated: {d.source_counts.simulated} · Research-only: {d.source_counts.research_only}</span>
+          {d.ledger.reason && <span className="text-muted-foreground">({d.ledger.reason})</span>}
+        </div>
+        <Stats items={[
+          ["Samples", d.ledger.candidate.total ?? 0],
+          ["Abstained", d.ledger.candidate.abstained ?? 0],
+          ["Brier score", d.ledger.candidate.brier_score ?? "—"],
+          ["Log loss", d.ledger.candidate.log_loss ?? "—"],
+          ["Interval coverage", d.ledger.candidate.range_coverage ?? "—"],
+        ]} />
+      </>; }}</Async>
+    </Section>
+  );
+}
+
 export default function Accuracy() {
   const [market, setMarket] = useState("US"); // all markets takes many minutes on a cold server
   const [source, setSource] = useState("any");
@@ -74,7 +102,7 @@ export default function Accuracy() {
       <DownloadLink href={`/api/reports/accuracy.csv?market=${market}&source=${source}`}>Download CSV</DownloadLink>
     </>}>
       <Tabs defaultValue="overview">
-        <TabsList>{[["overview", "Overview"], ["models", "Models"], ["intervals", "Ranges"], ["relative", "Vs sector"]].map(([v, l]) => <TabsTrigger key={v} value={v}>{l}</TabsTrigger>)}</TabsList>
+        <TabsList>{[["overview", "Overview"], ["models", "Models"], ["intervals", "Ranges"], ["relative", "Vs sector"], ["nifty", "NIFTY Engines"]].map(([v, l]) => <TabsTrigger key={v} value={v}>{l}</TabsTrigger>)}</TabsList>
         <TabsContent value="overview">
           <Async q={q} rows={6}>{(d) => <>
             <Stats items={[["Logged", d.total], ["Scored", d.matured], ["Waiting", d.pending], ["Direction correct", pct(d.directional_accuracy_pct)], ["Average error (MAPE)", pct(d.mape_pct)]]} />
@@ -87,6 +115,7 @@ export default function Accuracy() {
         <TabsContent value="models"><Models market={market} /></TabsContent>
         <TabsContent value="intervals"><Intervals market={market} /></TabsContent>
         <TabsContent value="relative"><Relative market={market} /></TabsContent>
+        <TabsContent value="nifty"><NiftyEnginesLedger /></TabsContent>
       </Tabs>
     </Page>
   );
