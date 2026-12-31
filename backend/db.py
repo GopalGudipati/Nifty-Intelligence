@@ -594,6 +594,27 @@ CREATE TABLE IF NOT EXISTS nifty_calendar_sessions (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (session_date, version)
 );
+CREATE TABLE IF NOT EXISTS nifty_feature_store_records (
+    user_id INTEGER NOT NULL,
+    origin TEXT NOT NULL,
+    horizon TEXT NOT NULL,
+    instrument TEXT NOT NULL,
+    expiry TEXT NOT NULL,
+    version TEXT NOT NULL,
+    feature TEXT NOT NULL,
+    feature_value DOUBLE PRECISION,
+    unit TEXT NOT NULL,
+    source_ts TEXT,
+    available_at TEXT,
+    received_at TEXT,
+    missing_reason TEXT,
+    eligibility TEXT NOT NULL,
+    input_digest TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, origin, horizon, instrument, expiry, version, feature)
+);
+CREATE INDEX IF NOT EXISTS idx_nifty_feature_store_lookup
+    ON nifty_feature_store_records (user_id, instrument, horizon, origin, version);
 """
 
 # User-content tables that will be scoped to a workspace. Account, auth,
@@ -3098,6 +3119,57 @@ class Store:
                 "FROM nifty_calendar_sessions WHERE available_at <= ? "
                 "ORDER BY session_date ASC, version DESC",
                 (as_of,))]
+
+    def save_nifty_feature_records(self, user_id: int, records: list[dict]) -> dict[str, int]:
+        """Persist immutable point-in-time feature records; differing revisions fail closed."""
+        inserted = 0
+        with self._connect() as conn:
+            for rec in records:
+                key = (user_id, rec["origin"], rec["horizon"], rec["instrument"],
+                       rec["expiry"], rec["version"], rec["feature"])
+                vals = (rec["value"], rec["unit"], rec["source_ts"], rec["available_at"],
+                        rec["received_at"], rec["missing_reason"], rec["eligibility"], rec["input_digest"])
+                cur = conn.execute(
+                    "INSERT INTO nifty_feature_store_records "
+                    "(user_id, origin, horizon, instrument, expiry, version, feature, "
+                    "feature_value, unit, source_ts, available_at, received_at, "
+                    "missing_reason, eligibility, input_digest) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT (user_id, origin, horizon, instrument, expiry, version, feature) DO NOTHING",
+                    (*key, *vals))
+                if cur.rowcount == 1:
+                    inserted += 1
+                    continue
+                existing = conn.execute(
+                    "SELECT feature_value, unit, source_ts, available_at, received_at, "
+                    "missing_reason, eligibility, input_digest "
+                    "FROM nifty_feature_store_records WHERE user_id = ? AND origin = ? "
+                    "AND horizon = ? AND instrument = ? AND expiry = ? AND version = ? AND feature = ?",
+                    key).fetchone()
+                if existing is None or tuple(existing[i] for i in range(len(vals))) != vals:
+                    raise ValueError("conflicting feature store record; immutable record retained")
+        return {"inserted": inserted, "unchanged": len(records) - inserted}
+
+    def load_nifty_feature_records(self, user_id: int, instrument: str, horizon: str,
+                                   from_origin: str, to_origin: str, *,
+                                   version: str | None = None, limit: int = 5000) -> list[dict]:
+        """Load bounded point-in-time feature records for a single user."""
+        bounded = max(1, min(int(limit), 10000))
+        sql = (
+            "SELECT origin, horizon, instrument, expiry, version, feature, "
+            "feature_value AS value, unit, source_ts, available_at, received_at, "
+            "missing_reason, eligibility, input_digest "
+            "FROM nifty_feature_store_records WHERE user_id = ? AND instrument = ? "
+            "AND horizon = ? AND origin BETWEEN ? AND ? "
+        )
+        params: list[object] = [user_id, instrument, horizon, from_origin, to_origin]
+        if version is not None:
+            sql += "AND version = ? "
+            params.append(version)
+        sql += "ORDER BY origin ASC, expiry ASC, feature ASC LIMIT ?"
+        params.append(bounded)
+        with self._connect() as conn:
+            return [dict(row) for row in conn.execute(sql, tuple(params))]
 
     # -- background jobs ---------------------------------------------------------
     def create_job(self, user_id, kind, payload):
