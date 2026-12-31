@@ -5,7 +5,6 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from backend.app_runtime import create_app
 from backend.db import Store
 from backend.nifty_data_quality import build_timeframe_coverage, evaluate_pit_data_quality
 from backend.nifty_feed import NIFTY_SPOT_INSTRUMENT
@@ -51,6 +50,7 @@ class TestNiftyDataQuality(unittest.TestCase):
         self.assertEqual(revised["components"]["source_revisions"], 1)
         self.assertEqual(revised["components"]["late_first_receipt"], 1)
         self.assertEqual(revised["components"]["simulated_rejected"], 1)
+        self.assertEqual(revised["components"]["observed_bars"], 1)
 
         holiday = evaluate_pit_data_quality(
             instrument=NIFTY_SPOT_INSTRUMENT,
@@ -64,7 +64,27 @@ class TestNiftyDataQuality(unittest.TestCase):
         self.assertEqual(holiday["status"], "unavailable")
         self.assertIn("nse_holiday_or_closed_session", holiday["component_reasons"])
 
+    def test_no_lookahead_from_late_receipts_or_uncompleted_bars(self):
+        for bar in (
+            {"date": "b", "close_ts": ORIGIN.isoformat(),
+             "received_at": (ORIGIN + timedelta(seconds=1)).isoformat()},
+            {"date": "b", "candle_start": ORIGIN.isoformat(),
+             "received_at": ORIGIN.isoformat()},
+            {"date": "b", "close_ts": ORIGIN.isoformat()},
+        ):
+            with self.subTest(bar=bar):
+                report = evaluate_pit_data_quality(
+                    instrument=NIFTY_SPOT_INSTRUMENT, timeframe="5minute",
+                    session_date="2026-12-30", origin=ORIGIN.isoformat(),
+                    expected_bars=1, bars=[bar],
+                )
+                self.assertFalse(report["forecast_allowed"])
+                self.assertEqual(report["components"]["observed_bars"], 0)
+                self.assertEqual(report["components"]["missing_bars"], 1)
+
     def test_persistence_isolation_coverage_and_api_endpoint(self):
+        from backend.app_runtime import create_app
+
         cov = build_timeframe_coverage({"day": (51, 51), "week": (50, 51)})
         self.assertEqual(cov["day"]["status"], "ok")
         self.assertEqual(cov["5minute"]["status"], "unavailable")

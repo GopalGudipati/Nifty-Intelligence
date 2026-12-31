@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
 
 from backend.brokerdata import BrokerInputError
 from backend.data_provenance import freshness_state
-from backend.nifty_candles import NORMALIZED_INTERVALS
+from backend.nifty_candles import IST, NORMALIZED_INTERVALS
 
 QUALITY_CONTRACT_VERSION = "nifty-pit-quality-v1"
 REQUIRED_TIMEFRAMES = ("day", "week", "5minute", "15minute")
@@ -21,7 +21,10 @@ class DataQualityError(BrokerInputError):
 def _parse_utc(ts: object, *, label: str) -> datetime:
     if not isinstance(ts, str) or not ts.strip():
         raise DataQualityError(f"quality: {label} must be ISO-8601 with timezone")
-    parsed = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
+    try:
+        parsed = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise DataQualityError(f"quality: {label} must be ISO-8601 with timezone") from exc
     if parsed.utcoffset() is None:
         raise DataQualityError(f"quality: {label} must include timezone")
     return parsed.astimezone(UTC)
@@ -78,15 +81,45 @@ def evaluate_pit_data_quality(
     source_revisions = 0
     stale_timestamps = 0
     late_first_receipt = 0
+    future_bars = 0
+    invalid_timestamps = 0
     simulated_rejected = 0
     reasons: list[str] = []
 
     for row in bars:
         src = str(row.get("source", "upstox")).strip().lower()
-        if row.get("is_simulated") or src == "simulated":
+        if row.get("is_simulated") or src in {"simulated", "simulation", "paper"}:
             simulated_rejected += 1
             continue
         key = str(row.get("date") or row.get("candle_key") or "")
+        close_ts = row.get("close_ts")
+        recv_ts = row.get("received_at")
+        try:
+            if not key:
+                raise DataQualityError("quality: missing candle key")
+            recv_dt = _parse_utc(recv_ts, label="received_at")
+            if close_ts:
+                close_dt = _parse_utc(close_ts, label="close_ts")
+            elif not is_eod_tf:
+                close_dt = _parse_utc(row.get("candle_start"), label="candle_start") + timedelta(
+                    minutes=NORMALIZED_INTERVALS[timeframe]
+                )
+            else:
+                start = _parse_utc(row.get("candle_start"), label="candle_start").astimezone(IST)
+                if timeframe == "day":
+                    close_dt = datetime.combine(start.date(), time(15, 30), IST)
+                else:
+                    week_end = start.date() + timedelta(days=7 - start.weekday())
+                    close_dt = datetime.combine(week_end, time.min, IST)
+        except DataQualityError:
+            invalid_timestamps += 1
+            continue
+        if recv_dt > origin_dt:
+            late_first_receipt += 1
+            continue
+        if close_dt > origin_dt or recv_dt < close_dt:
+            future_bars += 1
+            continue
         if key in seen_keys:
             duplicate_bars += 1
             if seen_keys[key].get("close") != row.get("close"):
@@ -94,23 +127,15 @@ def evaluate_pit_data_quality(
             continue
         seen_keys[key] = row
 
-        close_ts = row.get("close_ts") or row.get("candle_start")
-        recv_ts = row.get("received_at")
-        if recv_ts:
-            recv_dt = _parse_utc(recv_ts, label="received_at")
-            if recv_dt > origin_dt:
-                late_first_receipt += 1
-                continue
-        if close_ts:
-            state, _ = freshness_state(
-                "upstox_eod" if is_eod_tf else src,
-                close_ts,
-                received_at=recv_ts,
-                stale_after_seconds=stale_window,
-                now=origin_dt,
-            )
-            if state == "stale":
-                stale_timestamps += 1
+        state, _ = freshness_state(
+            "upstox_eod" if is_eod_tf else src,
+            close_dt.isoformat(),
+            received_at=recv_ts,
+            stale_after_seconds=stale_window,
+            now=origin_dt,
+        )
+        if state == "stale":
+            stale_timestamps += 1
 
     observed = len(seen_keys)
     missing_bars = max(0, int(expected_bars) - observed)
@@ -126,6 +151,10 @@ def evaluate_pit_data_quality(
         reasons.append(f"stale_timestamps:{stale_timestamps}")
     if late_first_receipt > 0:
         reasons.append(f"late_first_receipt:{late_first_receipt}")
+    if future_bars > 0:
+        reasons.append(f"future_or_incomplete_bars:{future_bars}")
+    if invalid_timestamps > 0:
+        reasons.append(f"invalid_timestamps:{invalid_timestamps}")
     if simulated_rejected > 0:
         reasons.append(f"simulated_rejected:{simulated_rejected}")
     if mapped_constituents < total_constituents:
@@ -142,6 +171,9 @@ def evaluate_pit_data_quality(
         or source_revisions > 0
         or stale_timestamps > 0
         or simulated_rejected > 0
+        or late_first_receipt > 0
+        or future_bars > 0
+        or invalid_timestamps > 0
     )
     status = "unavailable" if observed == 0 else ("blocked" if blocked else "eligible")
     report = {
@@ -160,6 +192,8 @@ def evaluate_pit_data_quality(
             "duplicate_bars": duplicate_bars,
             "stale_timestamps": stale_timestamps,
             "late_first_receipt": late_first_receipt,
+            "future_or_incomplete_bars": future_bars,
+            "invalid_timestamps": invalid_timestamps,
             "source_revisions": source_revisions,
             "simulated_rejected": simulated_rejected,
             "mapped_constituents": {"numerator": mapped_constituents, "denominator": total_constituents},
