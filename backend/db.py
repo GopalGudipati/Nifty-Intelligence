@@ -580,6 +580,91 @@ CREATE TABLE IF NOT EXISTS upstox_derivative_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_upstox_derivative_latest
     ON upstox_derivative_snapshots (user_id, instrument_key, expiry, available_at);
+CREATE TABLE IF NOT EXISTS nifty_pit_quality_reports (
+    user_id INTEGER NOT NULL,
+    report_id TEXT NOT NULL,
+    instrument TEXT NOT NULL,
+    timeframe TEXT NOT NULL,
+    session_date TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    contract_version TEXT NOT NULL,
+    status TEXT NOT NULL,
+    score DOUBLE PRECISION NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, report_id)
+);
+CREATE INDEX IF NOT EXISTS idx_nifty_pit_quality_lookup
+    ON nifty_pit_quality_reports (user_id, instrument, timeframe, origin);
+CREATE TABLE IF NOT EXISTS nifty_calendar_sessions (
+    session_date TEXT NOT NULL,
+    version TEXT NOT NULL,
+    is_trading_day INTEGER NOT NULL,
+    special_session INTEGER NOT NULL DEFAULT 0,
+    open_time TEXT NOT NULL,
+    close_time TEXT NOT NULL,
+    expiry_date TEXT,
+    effective_at TEXT NOT NULL,
+    available_at TEXT NOT NULL,
+    source TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (session_date, version)
+);
+CREATE TABLE IF NOT EXISTS nifty_feature_store_records (
+    user_id INTEGER NOT NULL,
+    origin TEXT NOT NULL,
+    horizon TEXT NOT NULL,
+    instrument TEXT NOT NULL,
+    expiry TEXT NOT NULL,
+    version TEXT NOT NULL,
+    feature TEXT NOT NULL,
+    feature_value DOUBLE PRECISION,
+    unit TEXT NOT NULL,
+    source_ts TEXT,
+    available_at TEXT,
+    received_at TEXT,
+    missing_reason TEXT,
+    eligibility TEXT NOT NULL,
+    input_digest TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, origin, horizon, instrument, expiry, version, feature)
+);
+CREATE INDEX IF NOT EXISTS idx_nifty_feature_store_lookup
+    ON nifty_feature_store_records (user_id, instrument, horizon, origin, version);
+CREATE TABLE IF NOT EXISTS nifty_engine_forecasts (
+    user_id INTEGER NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    engine TEXT NOT NULL,
+    horizon TEXT NOT NULL,
+    origin_ts TEXT NOT NULL,
+    target_ts TEXT NOT NULL,
+    source TEXT NOT NULL,
+    classification TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, idempotency_key)
+);
+CREATE TABLE IF NOT EXISTS nifty_experiment_registry (
+    experiment_id TEXT PRIMARY KEY,
+    champion_version TEXT NOT NULL,
+    challenger_version TEXT NOT NULL,
+    feature_version TEXT NOT NULL,
+    dataset_version TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    evidence_sha256 TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS nifty_engine_outcomes (
+    user_id INTEGER NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    target_ts TEXT NOT NULL,
+    actual_price DOUBLE PRECISION NOT NULL,
+    outcome_status TEXT NOT NULL,
+    range_hit INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, idempotency_key)
+);
 """
 
 # User-content tables that will be scoped to a workspace. Account, auth,
@@ -3058,6 +3143,189 @@ class Store:
                 "AND instrument_key = ? AND interval = ? AND session_date BETWEEN ? AND ? "
                 "ORDER BY candle_key",
                 (user_id, instrument_key, interval, from_date, to_date))]
+
+    def save_nifty_quality_report(self, user_id: int, report: dict) -> bool:
+        """Persist deterministic point-in-time data quality report idempotently."""
+        payload = json.dumps(report, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO nifty_pit_quality_reports "
+                "(user_id, report_id, instrument, timeframe, session_date, origin, "
+                "contract_version, status, score, payload_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (user_id, report_id) DO NOTHING",
+                (user_id, report["report_id"], report["instrument"], report["timeframe"],
+                 report["session_date"], report["origin"], report["contract_version"],
+                 report["status"], float(report["score"]), payload))
+            return cur.rowcount == 1
+
+    def load_nifty_quality_reports(self, user_id: int, instrument: str, *,
+                                   timeframe: str | None = None, limit: int = 100) -> list[dict]:
+        """Load bounded point-in-time quality reports scoped to user_id."""
+        bounded = max(1, min(int(limit), 500))
+        sql = "SELECT payload_json FROM nifty_pit_quality_reports WHERE user_id = ? AND instrument = ? "
+        params: list[object] = [user_id, instrument]
+        if timeframe is not None:
+            sql += "AND timeframe = ? "
+            params.append(timeframe)
+        sql += "ORDER BY origin DESC, report_id DESC LIMIT ?"
+        params.append(bounded)
+        with self._connect() as conn:
+            return [json.loads(row[0]) for row in conn.execute(sql, tuple(params))]
+
+    def save_nifty_calendar_session(self, entry: dict) -> bool:
+        """Persist versioned NSE session/expiry calendar definition idempotently."""
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO nifty_calendar_sessions "
+                "(session_date, version, is_trading_day, special_session, open_time, "
+                "close_time, expiry_date, effective_at, available_at, source) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (session_date, version) DO NOTHING",
+                (entry["session_date"], entry["version"],
+                 1 if entry["is_trading_day"] else 0,
+                 1 if entry.get("special_session") else 0,
+                 entry["open_time"], entry["close_time"], entry.get("expiry_date"),
+                 entry["effective_at"], entry["available_at"], entry["source"]))
+            return cur.rowcount == 1
+
+    def load_nifty_calendar_sessions(self, as_of: str) -> list[dict]:
+        """Load only calendar definitions available by as_of (no lookahead)."""
+        with self._connect() as conn:
+            return [dict(row) for row in conn.execute(
+                "SELECT session_date, version, is_trading_day, special_session, open_time, "
+                "close_time, expiry_date, effective_at, available_at, source "
+                "FROM nifty_calendar_sessions WHERE available_at <= ? "
+                "ORDER BY session_date ASC, version DESC",
+                (as_of,))]
+
+    def save_nifty_engine_forecast(self, user_id: int, idempotency_key: str,
+                                   forecast: dict, *, source: str = "upstox") -> bool:
+        """Persist immutable engine forecast; identical retries are idempotent."""
+        payload = json.dumps(forecast, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO nifty_engine_forecasts "
+                "(user_id, idempotency_key, engine, horizon, origin_ts, target_ts, "
+                "source, classification, payload_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (user_id, idempotency_key) DO NOTHING",
+                (user_id, idempotency_key, forecast["engine"], forecast["horizon"],
+                 forecast["origin_ts"], forecast["target_ts"], source,
+                 forecast["classification"], payload))
+            if cur.rowcount == 1:
+                return True
+            row = conn.execute(
+                "SELECT payload_json FROM nifty_engine_forecasts "
+                "WHERE user_id = ? AND idempotency_key = ?",
+                (user_id, idempotency_key)).fetchone()
+            if row is None or row[0] != payload:
+                raise ValueError("conflicting engine forecast; immutable forecast retained")
+            return False
+
+    def load_nifty_engine_forecast(self, user_id: int, idempotency_key: str) -> dict | None:
+        """Load a user-scoped immutable engine forecast."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM nifty_engine_forecasts "
+                "WHERE user_id = ? AND idempotency_key = ?",
+                (user_id, idempotency_key)).fetchone()
+        return json.loads(row[0]) if row is not None else None
+
+    def save_nifty_engine_outcome(self, user_id: int, idempotency_key: str, *,
+                                  target_ts: str, actual_price: float,
+                                  outcome_status: str, range_hit: bool) -> bool:
+        """Persist immutable outcome separately from forecast."""
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO nifty_engine_outcomes "
+                "(user_id, idempotency_key, target_ts, actual_price, outcome_status, range_hit) "
+                "VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (user_id, idempotency_key) DO NOTHING",
+                (user_id, idempotency_key, target_ts, float(actual_price),
+                 outcome_status, 1 if range_hit else 0))
+            return cur.rowcount == 1
+
+    def save_nifty_experiment(self, manifest: dict) -> bool:
+        """Persist immutable champion-challenger experiment manifest."""
+        payload = json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO nifty_experiment_registry "
+                "(experiment_id, champion_version, challenger_version, feature_version, "
+                "dataset_version, decision, evidence_sha256, payload_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (experiment_id) DO NOTHING",
+                (manifest["experiment_id"], manifest["champion_version"],
+                 manifest["challenger_version"], manifest["feature_version"],
+                 manifest["dataset_version"], manifest["decision"],
+                 manifest["evidence_sha256"], payload))
+            if cur.rowcount == 1:
+                return True
+            row = conn.execute(
+                "SELECT payload_json FROM nifty_experiment_registry WHERE experiment_id = ?",
+                (manifest["experiment_id"],)).fetchone()
+            if row is None or row[0] != payload:
+                raise ValueError("conflicting experiment manifest; immutable record retained")
+            return False
+
+    def load_nifty_experiment(self, experiment_id: str) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM nifty_experiment_registry WHERE experiment_id = ?",
+                (experiment_id,)).fetchone()
+        return json.loads(row[0]) if row is not None else None
+
+    def save_nifty_feature_records(self, user_id: int, records: list[dict]) -> dict[str, int]:
+        """Persist immutable point-in-time feature records; differing revisions fail closed."""
+        inserted = 0
+        with self._connect() as conn:
+            for rec in records:
+                key = (user_id, rec["origin"], rec["horizon"], rec["instrument"],
+                       rec["expiry"], rec["version"], rec["feature"])
+                vals = (rec["value"], rec["unit"], rec["source_ts"], rec["available_at"],
+                        rec["received_at"], rec["missing_reason"], rec["eligibility"], rec["input_digest"])
+                cur = conn.execute(
+                    "INSERT INTO nifty_feature_store_records "
+                    "(user_id, origin, horizon, instrument, expiry, version, feature, "
+                    "feature_value, unit, source_ts, available_at, received_at, "
+                    "missing_reason, eligibility, input_digest) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT (user_id, origin, horizon, instrument, expiry, version, feature) DO NOTHING",
+                    (*key, *vals))
+                if cur.rowcount == 1:
+                    inserted += 1
+                    continue
+                existing = conn.execute(
+                    "SELECT feature_value, unit, source_ts, available_at, received_at, "
+                    "missing_reason, eligibility, input_digest "
+                    "FROM nifty_feature_store_records WHERE user_id = ? AND origin = ? "
+                    "AND horizon = ? AND instrument = ? AND expiry = ? AND version = ? AND feature = ?",
+                    key).fetchone()
+                if existing is None or tuple(existing[i] for i in range(len(vals))) != vals:
+                    raise ValueError("conflicting feature store record; immutable record retained")
+        return {"inserted": inserted, "unchanged": len(records) - inserted}
+
+    def load_nifty_feature_records(self, user_id: int, instrument: str, horizon: str,
+                                   from_origin: str, to_origin: str, *,
+                                   version: str | None = None, limit: int = 5000) -> list[dict]:
+        """Load bounded point-in-time feature records for a single user."""
+        bounded = max(1, min(int(limit), 10000))
+        sql = (
+            "SELECT origin, horizon, instrument, expiry, version, feature, "
+            "feature_value AS value, unit, source_ts, available_at, received_at, "
+            "missing_reason, eligibility, input_digest "
+            "FROM nifty_feature_store_records WHERE user_id = ? AND instrument = ? "
+            "AND horizon = ? AND origin BETWEEN ? AND ? "
+        )
+        params: list[object] = [user_id, instrument, horizon, from_origin, to_origin]
+        if version is not None:
+            sql += "AND version = ? "
+            params.append(version)
+        sql += "ORDER BY origin ASC, expiry ASC, feature ASC LIMIT ?"
+        params.append(bounded)
+        with self._connect() as conn:
+            return [dict(row) for row in conn.execute(sql, tuple(params))]
 
     # -- background jobs ---------------------------------------------------------
     def create_job(self, user_id, kind, payload):

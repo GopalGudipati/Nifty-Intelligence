@@ -1,9 +1,11 @@
-"""Experimental Phase 3 versioned regime classification with liquidity & event context (#234).
+"""Experimental Phase 3 versioned regime classification with liquidity & event context (#234, #269).
 
 Preserves backend/nifty_logic.py live scoring constants unchanged.
 """
 
+import math
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from backend.nifty_logic import NiftySignals, classify_regime
 
@@ -30,29 +32,64 @@ class RegimeAssessment:
     experimental: bool = True
 
 
+def _finite_nonneg(value: float | None) -> bool:
+    return value is not None and not isinstance(value, bool) and math.isfinite(value) and value >= 0.0
+
+
+def _parse_utc(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("timestamp must be a non-empty ISO-8601 string with timezone")
+    parsed = datetime.fromisoformat(value)
+    if parsed.utcoffset() is None:
+        raise ValueError("timestamp must include timezone")
+    return parsed.astimezone(UTC)
+
+
 def assess_market_regime(
     signals: NiftySignals,
     *,
     liquidity_ratio: float | None = None,
     event_active: bool = False,
     min_liquidity_ratio: float = 0.4,
+    source_ts: str | None = None,
+    available_at: str | None = None,
+    as_of: str | None = None,
 ) -> RegimeAssessment:
     """Classify regime with explicit precedence, uncertainty, and missingness.
 
     Precedence:
-    1. Invalid / missing core inputs -> UNCLEAR (HIGH uncertainty)
+    1. Invalid / missing / non-finite / future core inputs -> UNCLEAR (HIGH uncertainty)
     2. Event-driven context -> EVENT_DRIVEN (HIGH uncertainty)
     3. Low liquidity -> LOW_LIQUIDITY (HIGH uncertainty)
     4. Conflicting trend structure (both higher-highs and lower-lows) -> UNCLEAR
     5. Base classify_regime(...) -> HIGH_VOLATILITY / TRENDING_UP / TRENDING_DOWN / SIDEWAYS / UNCLEAR
     """
     missing: list[str] = []
-    if not signals.data_valid or signals.spot_price <= 0:
+    core_finite = all(
+        not isinstance(v, bool) and math.isfinite(v)
+        for v in (signals.spot_price, signals.ema_fast, signals.ema_slow, signals.rsi, signals.atr_pct)
+    )
+    if not signals.data_valid or not core_finite or signals.spot_price <= 0 or signals.atr_pct < 0:
         missing.append("spot_price")
-    if liquidity_ratio is None:
+    if liquidity_ratio is None or not _finite_nonneg(liquidity_ratio):
         missing.append("liquidity_ratio")
 
-    if not signals.data_valid or signals.spot_price <= 0:
+    if source_ts is not None or available_at is not None or as_of is not None:
+        try:
+            src_dt = _parse_utc(source_ts)
+            avail_dt = _parse_utc(available_at)
+            as_of_dt = _parse_utc(as_of)
+            if src_dt and avail_dt and src_dt > avail_dt:
+                missing.append("timestamp_order")
+            if as_of_dt and ((avail_dt and avail_dt > as_of_dt) or (src_dt and src_dt > as_of_dt)):
+                missing.append("future_timestamp")
+        except ValueError:
+            missing.append("invalid_timestamp")
+
+    if ("spot_price" in missing or "timestamp_order" in missing
+            or "future_timestamp" in missing or "invalid_timestamp" in missing):
         return RegimeAssessment(
             regime="UNCLEAR",
             direction_bias="UNKNOWN",
@@ -61,6 +98,8 @@ def assess_market_regime(
         )
 
     if event_active:
+        if liquidity_ratio is not None and _finite_nonneg(liquidity_ratio) and liquidity_ratio < min_liquidity_ratio:
+            missing.append("conflict_event_low_liquidity")
         return RegimeAssessment(
             regime="EVENT_DRIVEN",
             direction_bias="UNKNOWN",
@@ -68,7 +107,7 @@ def assess_market_regime(
             missing_fields=tuple(missing),
         )
 
-    if liquidity_ratio is not None and liquidity_ratio < min_liquidity_ratio:
+    if liquidity_ratio is not None and _finite_nonneg(liquidity_ratio) and liquidity_ratio < min_liquidity_ratio:
         return RegimeAssessment(
             regime="LOW_LIQUIDITY",
             direction_bias="NEUTRAL",

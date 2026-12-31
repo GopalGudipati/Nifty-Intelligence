@@ -19,7 +19,7 @@ Personal research and paper-only decision support for NIFTY 50 (with BANKNIFTY a
 | Nifty, Predictions, Accuracy React pages | Typed, source-aware, engine-specific display and honest accuracy reporting |
 | Current CI | Add four dedicated NIFTY suites to required gate without weakening other tests |
 
-## Execution order
+## Original seven-phase map (historical issue links)
 
 | Phase | Issue | Prerequisite | Exit gate |
 | --- | --- | --- | --- |
@@ -30,6 +30,31 @@ Personal research and paper-only decision support for NIFTY 50 (with BANKNIFTY a
 | 5 | [#236 — Walk-forward calibration and risk](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/236) | #235; protocol pre-registered before experiments | Genuine out-of-sample A/B, SHIP/REJECT per engine, monitoring |
 | 6 | [#237 — Dashboard and UX](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/237) | #236 | Typed UI and status, baseline comparisons, build and review |
 | 7 | [#179 — 20-session live paper audit](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/179) | #232–#237 | 20+ eligible sessions, immutable live forecasts, final joint verdict and reviewed promotion |
+
+## Remaining execution sequence
+
+Updated 30 Dec 2026. Use this table and the live [master issue #231](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/231) for scheduling. Phases 1–6 original implementation tickets #232–#237 are closed, but gate evidence remains outstanding. The original 13 milestones complete the seven phases; Step 02 now has three implementation substeps and the final verification gate (16 execution tickets in total). Step 01 was already underway as research-only PR #260. Step 02A–02C are P0 Phase 1 implementation prerequisites; Step 02D is the final outstanding live gate. Merged #258 documents partial real REST verification, but the shared prediction cache remains disconnected. The historical table above describes intended phase gates, not current completion evidence.
+
+| Step | Phase | Issue and deliverable | Predecessor | Exit gate |
+| --- | --- | --- | --- | --- |
+| 01 | 2C1 | [#259](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/259) — Daily constituent attribution (research only) | Existing PR #260 | Finish #260 with reviewed CI; daily snapshot is not a live-data gate. |
+| 02A | 1 | [#274](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/274) — Connect authorized Upstox cache to MarketEngine and forecast | [#259](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/259) | Real authorized fixture data reaches the real forecast path; missing required data abstains. |
+| 02B | 1 | [#275](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/275) — Bounded WebSocket reconnection and authoritative reconciliation | [#274](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/274) | Controlled reconnect, bounded gap recovery and no invented OHLCV. |
+| 02C | 1 | [#276](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/276) — Timestamp-verified spot/options observations and fail-closed gating | [#275](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/275) | Verified exchange observations where supported; otherwise NO_SIGNAL/BLOCKED. |
+| 02D | 1 | [#262](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/262) — Final real Upstox data and freshness verification | [#276](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/276) | Joint live account entitlement, 51-key coverage, completed candles, alignment and failure evidence. |
+| 03 | 2C | [#263](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/263) — Official dated weights and calendar | [#262](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/262) | Reconcile official weights, membership, session calendar and corporate actions. |
+| 04 | 2C2 | [#264](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/264) — Intraday contribution, breadth and volatility | [#263](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/263) | Aligned intraday inputs, breadth, VIX and realized volatility coverage. |
+| 05 | 2D | [#265](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/265) — FII/DII flows | [#264](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/264) | Official point-in-time releases and revisions; finance-reviewed examples. |
+| 06 | 2E | [#266](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/266) — Economic events and announcements | [#265](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/265) | Official timestamped calendar and announcements with explicit missingness. |
+| 07 | 2F | [#267](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/267) — Point-in-time feature store | [#266](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/266) | Reproducible versioned feature dataset with lineage and coverage. |
+| 08 | 5 (protocol) | [#268](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/268) — Pre-register validation protocol | [#267](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/267) | Freeze cutoffs, baselines, metrics, thresholds and minimum samples before experiments. |
+| 09 | 3 | [#269](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/269) — Regime and feature selection | [#268](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/268) | Leakage-safe fold-by-fold regime classification and ablation. |
+| 10 | 4 | [#270](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/270) — Three specialized prediction engines | [#269](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/269) | Experimental gap, intraday and next-close outputs, immutable records and abstention. |
+| 11 | 5 | [#271](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/271) — Real walk-forward, calibration and risk | [#270](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/270) | Real origins-matched evaluation; per-engine SHIP/REJECT/BLOCKED with evidence. |
+| 12 | 6 | [#272](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/272) — Dashboard integration | [#271](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/271) | Typed dashboard, correct freshness and calibration status, transparent accuracy. |
+| 13 | 7 | [#179](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/179) — 20-session live shadow audit | [#272](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/272) | At least 20 consecutive eligible market sessions; joint final verdict and reviewed promotion only. |
+
+**Contributor and agent workflow:** Complete one step at a time. Start only when the predecessor's acceptance evidence is reviewed and the latest main CI is green. #259 is an existing research-only exception, not evidence that Phase 1 passed. If a required source or entitlement is unavailable, mark BLOCKED; an explicitly jointly approved offline research exception may allow progress but does not satisfy the real-data or production gate. No direct main pushes, self-merges, bypassed tests, secret disclosure, fabricated data or trade execution. Finance/product review: Sarath; engineering: Gopal; gate approval: joint. Read the next issue's acceptance checklist and AGENTS.md before editing; create its specified scoped branch off latest main, include focused tests and the required CI gate, open a reviewed PR, attach exact validation results and wait for green main before advancing. Record actual acceptance evidence in the issue before closing. A documentation or code merge on its own is not gate evidence. The Step 08 protocol must be frozen before Step 09–11 experiments. Step 13 is real shadow verification, not a simulation or calendar-day countdown.
 
 ## Implementation contracts
 

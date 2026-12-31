@@ -45,6 +45,7 @@ jobs:
           tests.test_auth_api
           tests.test_backtest
           tests.test_nifty_validation
+          tests.test_nifty_data_quality
           tests.test_billing
           tests.test_brokerdata
           tests.test_nifty_derivatives
@@ -66,9 +67,11 @@ jobs:
           tests.test_nifty_workflow
           tests.test_nifty_evaluation
           tests.test_nifty_universe
+          tests.test_nifty_contributions
           tests.test_nifty_regime_selection
           tests.test_nifty_indicators
           tests.test_nifty_features
+          tests.test_nifty_feature_store
           tests.test_notification_prefs
           tests.test_notifications
           tests.test_observability
@@ -77,6 +80,9 @@ jobs:
           tests.test_planner
           tests.test_prediction
           tests.test_nifty_engines
+          tests.test_nifty_engines_api
+          tests.test_nifty_research_ux_api
+          tests.test_nifty_registry
           tests.test_realdata
           tests.test_route_split
           tests.test_settings
