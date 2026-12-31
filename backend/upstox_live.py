@@ -232,3 +232,62 @@ def reconcile_session(
         })
     return {"status": "blocked" if error else "complete", "error": error,
             "http_status": http_status, "coverage_verified": False, "results": results}
+
+
+class BoundedReconnectController:
+    """Application-controlled bounded WebSocket reconnect with generation guards."""
+
+    def __init__(
+        self,
+        *,
+        max_attempts: int = 5,
+        base_delay_seconds: float = 2.0,
+        max_delay_seconds: float = 60.0,
+    ) -> None:
+        self.max_attempts = max_attempts
+        self.base_delay_seconds = base_delay_seconds
+        self.max_delay_seconds = max_delay_seconds
+        self._lock = threading.Lock()
+        self._generation = 0
+        self._attempts = 0
+        self._cancelled = False
+
+    def start_generation(self) -> int:
+        """Start a fresh active generation (resets attempt counter)."""
+        with self._lock:
+            self._generation += 1
+            self._attempts = 0
+            self._cancelled = False
+            return self._generation
+
+    def cancel(self, reason: str = "cancelled") -> int:
+        """Cancel pending reconnects on logout, expiry, credential deletion, or shutdown."""
+        with self._lock:
+            self._generation += 1
+            self._cancelled = True
+            return self._generation
+
+    def next_delay(
+        self,
+        generation: int,
+        *,
+        http_status: int | None = None,
+        jitter_seconds: float = 0.0,
+    ) -> float | None:
+        """Return bounded backoff delay in seconds, or None if reconnect must stop."""
+        with self._lock:
+            if self._cancelled or generation != self._generation:
+                return None
+            if http_status in (401, 403):
+                self._cancelled = True
+                return None
+            if self._attempts >= self.max_attempts:
+                return None
+            delay = min(
+                self.max_delay_seconds,
+                self.base_delay_seconds * (2 ** self._attempts),
+            )
+            if http_status == 429:
+                delay = min(self.max_delay_seconds, max(delay, 15.0))
+            self._attempts += 1
+            return round(delay + max(0.0, min(jitter_seconds, 2.0)), 3)

@@ -1,0 +1,68 @@
+import unittest
+from datetime import UTC, datetime
+
+from backend.nifty_derivatives import capture_verified_spot_and_options
+from backend.nifty_feed import NIFTY_SPOT_INSTRUMENT
+
+
+class TestNiftyVerifiedObservations(unittest.TestCase):
+    def _valid_spot(self):
+        return {
+            "instrument": NIFTY_SPOT_INSTRUMENT,
+            "price": 25390.65,
+            "source_ts": "2026-12-30T06:30:00+00:00",
+            "receive_ts": "2026-12-30T06:30:01+00:00",
+            "source": "upstox",
+            "freshness_state": "live",
+            "is_simulated": False,
+        }
+
+    def _valid_opt(self):
+        return {
+            "underlying_instrument": NIFTY_SPOT_INSTRUMENT,
+            "expiry": "2027-01-05",
+            "strike": 25400.0,
+            "leg": "CE",
+            "ltp": 145.5,
+            "oi": 1200000,
+            "iv": 13.2,
+            "source_ts": "2026-12-30T06:30:02+00:00",
+            "receive_ts": "2026-12-30T06:30:03+00:00",
+            "source": "upstox",
+            "freshness_state": "live",
+            "timestamp_verified": True,
+            "is_simulated": False,
+        }
+
+    def test_valid_spot_and_options_pass(self):
+        now = datetime(2026, 12, 30, 6, 30, 5, tzinfo=UTC)
+        res = capture_verified_spot_and_options(self._valid_spot(), self._valid_opt(), now=now)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["status"], "OK")
+
+    def test_rejects_unverified_rest_timestamp(self):
+        now = datetime(2026, 12, 30, 6, 30, 5, tzinfo=UTC)
+        opt = self._valid_opt()
+        opt["timestamp_verified"] = False
+        res = capture_verified_spot_and_options(self._valid_spot(), opt, now=now)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["status"], "NO_SIGNAL")
+
+    def test_rejects_skew_over_10s_and_nonfinite_iv(self):
+        now = datetime(2026, 12, 30, 6, 30, 14, tzinfo=UTC)
+        opt = self._valid_opt()
+        opt["source_ts"] = "2026-12-30T06:30:12+00:00"
+        opt["receive_ts"] = "2026-12-30T06:30:13+00:00"
+        res = capture_verified_spot_and_options(self._valid_spot(), opt, now=now)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["status"], "NO_SIGNAL")
+
+        opt2 = self._valid_opt()
+        opt2["iv"] = float("nan")
+        res2 = capture_verified_spot_and_options(self._valid_spot(), opt2, now=now)
+        self.assertFalse(res2["ok"])
+        self.assertEqual(res2["status"], "NO_SIGNAL")
+
+
+if __name__ == "__main__":
+    unittest.main()

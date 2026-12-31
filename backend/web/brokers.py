@@ -214,6 +214,43 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
         from backend.brokerdata import fetch_upstox_orders
         return _upstox_call_json(fetch_upstox_orders)
 
+    @bp.post("/api/brokers/upstox/derivatives/snapshot")
+    def api_upstox_derivatives_capture():
+        from backend.brokerdata import BrokerAuthError, BrokerError, BrokerInputError
+        from backend.nifty_derivatives import capture_derivatives
+
+        data = request.get_json(silent=True)
+        if (not isinstance(data, dict) or set(data) - {"expiry", "futures_expiry"}
+                or not isinstance(data.get("expiry"), str)
+                or ("futures_expiry" in data and not isinstance(data["futures_expiry"], str))):
+            return jsonify(error="expiry and optional futures_expiry are required as date strings"), 400
+        uid = current_user_id()
+        try:
+            return jsonify(capture_derivatives(store, uid, broker_creds(uid, "upstox"),
+                                               expiry=data["expiry"], futures_expiry=data.get("futures_expiry")))
+        except BrokerAuthError:
+            return jsonify(error="Upstox reconnect required"), 401
+        except BrokerInputError:
+            return jsonify(error="Invalid Upstox expiry or input"), 400
+        except BrokerError as exc:
+            return jsonify(error="Upstox derivative capture failed"), 429 if "rate limit" in str(exc).lower() else 502
+        except Exception:
+            return jsonify(error="Upstox derivative capture failed"), 502
+
+    @bp.get("/api/brokers/upstox/derivatives/snapshot")
+    def api_upstox_derivatives_read():
+        from backend.brokerdata import BrokerInputError
+        from backend.nifty_derivatives import read_derivatives
+
+        if set(request.args) != {"expiry", "origin"} or any(len(request.args.getlist(key)) != 1 for key in request.args):
+            return jsonify(error="expiry and timezone-aware origin are required"), 400
+        try:
+            return jsonify(read_derivatives(store, current_user_id(), request.args["expiry"], request.args["origin"]))
+        except BrokerInputError:
+            return jsonify(error="Invalid Upstox expiry or origin"), 400
+        except Exception:
+            return jsonify(error="Upstox derivative read failed"), 502
+
     @bp.get("/api/brokers/upstox/candles")
     def api_upstox_candles():
         from backend.brokerdata import fetch_upstox_candles, resolve_upstox_key

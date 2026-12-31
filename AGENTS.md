@@ -40,7 +40,7 @@ Before editing:
    git log --oneline --decorate -10
    ~~~
 
-2. Read the tracker issue (#38) or docs/ROADMAP-IMPROVEMENTS.md, locate the issue, and confirm its dependencies are merged.
+2. For the NIFTY upgrade, read master issue #231 and [the remaining execution sequence](docs/NIFTY-UPGRADE-ROADMAP.md#remaining-execution-sequence). For other work, read tracker issue #38 or docs/ROADMAP-IMPROVEMENTS.md. Locate the next scoped issue; verify predecessor acceptance evidence, maintainer review and green main before starting. Closed implementation-only milestones are not gate evidence. Record BLOCKED and obtain explicit joint approval before any research-only exception; never count it as a live or production gate.
 3. Inspect existing implementations and tests with rg; do not add duplicate
    routes, schema, helpers, or provider abstractions.
 4. Write a short plan containing:
@@ -124,12 +124,12 @@ The exact CI list is authoritative in .github/workflows/tests.yml. Install quali
 ~~~powershell
 ruff check .
 mypy
-coverage run -m unittest tests.test_alerts tests.test_api_docs tests.test_api_keys tests.test_audit tests.test_auth tests.test_auth_api tests.test_backtest tests.test_billing tests.test_brokerdata tests.test_cache_eviction tests.test_feed tests.test_compare tests.test_docker_config tests.test_formula_alerts tests.test_import_export tests.test_jobs tests.test_market_status tests.test_mfa tests.test_nifty_feed tests.test_nifty_candles tests.test_upstox_history tests.test_upstox_live tests.test_upstox_readiness tests.test_nifty_logic tests.test_nifty_workflow tests.test_nifty_evaluation tests.test_nifty_universe tests.test_nifty_indicators tests.test_nifty_features tests.test_notification_prefs tests.test_notifications tests.test_observability tests.test_oidc tests.test_paper_trades tests.test_planner tests.test_prediction tests.test_realdata tests.test_route_split tests.test_settings tests.test_strategy_alerts tests.test_stream tests.test_webhooks tests.test_webpush tests.test_workspace_data_model
+coverage run -m unittest tests.test_alerts tests.test_api_docs tests.test_api_keys tests.test_audit tests.test_auth tests.test_auth_api tests.test_backtest tests.test_nifty_validation tests.test_billing tests.test_brokerdata tests.test_nifty_derivatives tests.test_cache_eviction tests.test_feed tests.test_compare tests.test_docker_config tests.test_formula_alerts tests.test_import_export tests.test_jobs tests.test_market_status tests.test_mfa tests.test_nifty_feed tests.test_nifty_candles tests.test_upstox_history tests.test_upstox_live tests.test_upstox_readiness tests.test_nifty_logic tests.test_nifty_workflow tests.test_nifty_evaluation tests.test_nifty_universe tests.test_nifty_contributions tests.test_nifty_regime_selection tests.test_nifty_indicators tests.test_nifty_features tests.test_notification_prefs tests.test_notifications tests.test_observability tests.test_oidc tests.test_paper_trades tests.test_planner tests.test_prediction tests.test_nifty_engines tests.test_realdata tests.test_route_split tests.test_settings tests.test_strategy_alerts tests.test_stream tests.test_webhooks tests.test_webpush tests.test_workspace_data_model
 coverage report --fail-under=30
 python scripts/smoke.py
 ~~~
 
-Run the module-specific test first, then the fast gate. For NIFTY changes run tests.test_nifty_feed, tests.test_nifty_candles, tests.test_upstox_history, tests.test_upstox_live, tests.test_upstox_readiness, tests.test_nifty_logic, tests.test_nifty_workflow, tests.test_nifty_evaluation, tests.test_nifty_universe, tests.test_nifty_indicators and tests.test_nifty_features explicitly before the required fast gate, which also includes these suites. Paste commands and
+Run the module-specific test first, then the fast gate. For NIFTY changes run tests.test_nifty_feed, tests.test_nifty_candles, tests.test_upstox_history, tests.test_upstox_live, tests.test_upstox_readiness, tests.test_nifty_logic, tests.test_nifty_workflow, tests.test_nifty_evaluation, tests.test_nifty_universe, tests.test_nifty_indicators, tests.test_nifty_features, tests.test_nifty_contributions, tests.test_nifty_regime_selection, tests.test_nifty_engines and tests.test_nifty_validation explicitly before the required fast gate, which also includes these suites. Paste commands and
 results into the PR. Tests must be offline: inject fetcher, opener,
 bhavcopy_fetcher, or broker transports; never let tests call a real network.
 For per-case clocks/transports inside test loops, use `Mock(return_value=value)` or explicitly bind the loop variable; do not use `lambda: value` or a closure over a changing iteration variable (Ruff B023). Fix the underlying lint failure before rerunning CI.
@@ -153,6 +153,11 @@ Do not add these to the PR gate or wait on them casually:
   bulk prediction loops.
 
 Use python -m unittest discover -s tests only for a planned full/nightly run.
+
+For Phase 2B derivatives and any NIFTY changes, additionally run
+`python -m unittest tests.test_nifty_derivatives` before the fast gate.
+The authoritative CI list includes this suite; include it in local coverage
+when reproducing the full required gate.
 
 ## 7. Implementation standards
 
