@@ -580,6 +580,20 @@ CREATE TABLE IF NOT EXISTS upstox_derivative_snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_upstox_derivative_latest
     ON upstox_derivative_snapshots (user_id, instrument_key, expiry, available_at);
+CREATE TABLE IF NOT EXISTS nifty_calendar_sessions (
+    session_date TEXT NOT NULL,
+    version TEXT NOT NULL,
+    is_trading_day INTEGER NOT NULL,
+    special_session INTEGER NOT NULL DEFAULT 0,
+    open_time TEXT NOT NULL,
+    close_time TEXT NOT NULL,
+    expiry_date TEXT,
+    effective_at TEXT NOT NULL,
+    available_at TEXT NOT NULL,
+    source TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (session_date, version)
+);
 CREATE TABLE IF NOT EXISTS nifty_pit_quality_reports (
     user_id INTEGER NOT NULL,
     report_id TEXT NOT NULL,
@@ -3074,6 +3088,32 @@ class Store:
                 "AND instrument_key = ? AND interval = ? AND session_date BETWEEN ? AND ? "
                 "ORDER BY candle_key",
                 (user_id, instrument_key, interval, from_date, to_date))]
+
+    def save_nifty_calendar_session(self, entry: dict) -> bool:
+        """Persist versioned NSE session/expiry calendar definition idempotently."""
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO nifty_calendar_sessions "
+                "(session_date, version, is_trading_day, special_session, open_time, "
+                "close_time, expiry_date, effective_at, available_at, source) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (session_date, version) DO NOTHING",
+                (entry["session_date"], entry["version"],
+                 1 if entry["is_trading_day"] else 0,
+                 1 if entry.get("special_session") else 0,
+                 entry["open_time"], entry["close_time"], entry.get("expiry_date"),
+                 entry["effective_at"], entry["available_at"], entry["source"]))
+            return cur.rowcount == 1
+
+    def load_nifty_calendar_sessions(self, as_of: str) -> list[dict]:
+        """Load only calendar definitions available by as_of (no lookahead)."""
+        with self._connect() as conn:
+            return [dict(row) for row in conn.execute(
+                "SELECT session_date, version, is_trading_day, special_session, open_time, "
+                "close_time, expiry_date, effective_at, available_at, source "
+                "FROM nifty_calendar_sessions WHERE available_at <= ? "
+                "ORDER BY session_date ASC, version DESC",
+                (as_of,))]
 
     def save_nifty_quality_report(self, user_id: int, report: dict) -> bool:
         """Persist deterministic point-in-time data quality report idempotently."""

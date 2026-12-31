@@ -66,6 +66,7 @@ jobs:
           tests.test_nifty_workflow
           tests.test_nifty_evaluation
           tests.test_nifty_universe
+          tests.test_nifty_contributions
           tests.test_nifty_regime_selection
           tests.test_nifty_indicators
           tests.test_nifty_features
