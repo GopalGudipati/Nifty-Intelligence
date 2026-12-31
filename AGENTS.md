@@ -40,7 +40,7 @@ Before editing:
    git log --oneline --decorate -10
    ~~~
 
-2. Read the tracker issue (#38) or docs/ROADMAP-IMPROVEMENTS.md, locate the issue, and confirm its dependencies are merged.
+2. For the NIFTY upgrade, read master issue #231 and [the remaining execution sequence](docs/NIFTY-UPGRADE-ROADMAP.md#remaining-execution-sequence). For other work, read tracker issue #38 or docs/ROADMAP-IMPROVEMENTS.md. Locate the next scoped issue; verify predecessor acceptance evidence, maintainer review and green main before starting. Closed implementation-only milestones are not gate evidence. Record BLOCKED and obtain explicit joint approval before any research-only exception; never count it as a live or production gate.
 3. Inspect existing implementations and tests with rg; do not add duplicate
    routes, schema, helpers, or provider abstractions.
 4. Write a short plan containing:
