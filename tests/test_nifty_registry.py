@@ -31,6 +31,10 @@ class TestNiftyRegistry(unittest.TestCase):
             self.assertEqual(ship["decision"], "SHIP")
             self.assertFalse(ship["production_promoted"])
             self.assertEqual(store.load_nifty_experiment("exp-ship"), ship)
+            self.assertFalse(store.save_nifty_experiment(ship))
+            with self.assertRaises(ValueError):
+                store.save_nifty_experiment({**ship, "decision": "REJECT"})
+            self.assertEqual(store.load_nifty_experiment("exp-ship"), ship)
 
         with self.assertRaises(RegistryError):
             register_champion_challenger_experiment(
