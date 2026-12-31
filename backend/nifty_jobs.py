@@ -4,8 +4,8 @@ import sqlite3
 from collections.abc import Callable
 from datetime import datetime
 
-from backend.nifty_evaluation import evaluate_prediction_outcome
-from backend.nifty_workflow import IST
+from backend.nifty_evaluation import evaluate_prediction_outcome, get_daily_digest
+from backend.nifty_workflow import IST, MODEL_VERSION
 
 
 def evaluate_due_predictions(
@@ -50,4 +50,95 @@ def evaluate_due_predictions(
             evaluated += 1
 
     return {"evaluated": evaluated, "unevaluable": unevaluable}
+
+
+def generate_post_market_health_report(
+    db_path: str,
+    *,
+    ist_date: str,
+    now_ist: datetime | None = None,
+    is_holiday: bool = False,
+    schedule_after_hm: tuple[int, int] = (15, 35),
+    reconnect_incidents: int = 0,
+    latency_p95_ms: float | None = None,
+) -> dict:
+    """Consolidate post-market digest, outcomes, eligibility, and health metrics."""
+    ref_now = (now_ist or datetime.now(IST)).astimezone(IST)
+    target_day = datetime.fromisoformat(f"{ist_date}T00:00:00+05:30").date()
+    if is_holiday or target_day.weekday() >= 5:
+        return {
+            "report_version": "nifty-daily-health-v1",
+            "ist_date": ist_date,
+            "status": "NO_REPORT_NON_TRADING_DAY",
+            "research_only": True,
+            "sample_limitations": "Weekend or official NSE holiday; no fake report generated.",
+        }
+
+    cutoff = ref_now.replace(
+        year=target_day.year, month=target_day.month, day=target_day.day,
+        hour=schedule_after_hm[0], minute=schedule_after_hm[1], second=0, microsecond=0,
+    )
+    if ref_now < cutoff:
+        return {
+            "report_version": "nifty-daily-health-v1",
+            "ist_date": ist_date,
+            "status": "PENDING_POST_CLOSE",
+            "research_only": True,
+            "scheduled_after": cutoff.isoformat(),
+        }
+
+    digest = get_daily_digest(db_path, ist_date)
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            "SELECT classification, idempotency_key FROM nifty_prediction_snapshots WHERE origin_ts LIKE ?",
+            (f"{ist_date}%",),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    no_signal = sum(1 for r in rows if r["classification"] == "NO_SIGNAL")
+    sim_count = sum(1 for r in rows if str(r["idempotency_key"]).startswith("sim:"))
+    replay_count = sum(1 for r in rows if str(r["idempotency_key"]).startswith("replay:"))
+    real_count = len(rows) - sim_count - replay_count
+
+    return {
+        "report_version": "nifty-daily-health-v1",
+        "ist_date": ist_date,
+        "status": "READY" if rows else "UNAVAILABLE",
+        "research_only": True,
+        "model_version": MODEL_VERSION,
+        "digest": digest,
+        "counts": {
+            "total_snapshots": len(rows),
+            "no_signal": no_signal,
+            "real": real_count,
+            "simulated": sim_count,
+            "replay": replay_count,
+        },
+        "health": {
+            "live_data_eligible": real_count > 0 and reconnect_incidents == 0,
+            "reconnect_incidents": int(reconnect_incidents),
+            "latency_p95_ms": latency_p95_ms,
+        },
+        "sample_limitations": "Unavailable or low sample counts are not promoted." if len(rows) < 20 else "None",
+    }
+
+
+def register_nifty_daily_report_job(job_queue, db_path: str) -> None:
+    """Register idempotent post-market daily health report handler on JobQueue."""
+    def _handler(payload: dict, progress) -> dict:
+        progress(1, 2)
+        res = generate_post_market_health_report(
+            db_path,
+            ist_date=str(payload["ist_date"]),
+            is_holiday=bool(payload.get("is_holiday", False)),
+            reconnect_incidents=int(payload.get("reconnect_incidents", 0)),
+            latency_p95_ms=payload.get("latency_p95_ms"),
+        )
+        progress(2, 2)
+        return res
+
+    job_queue.register("nifty_daily_health_report", _handler)
 
