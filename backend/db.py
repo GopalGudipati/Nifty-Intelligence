@@ -615,6 +615,29 @@ CREATE TABLE IF NOT EXISTS nifty_feature_store_records (
 );
 CREATE INDEX IF NOT EXISTS idx_nifty_feature_store_lookup
     ON nifty_feature_store_records (user_id, instrument, horizon, origin, version);
+CREATE TABLE IF NOT EXISTS nifty_engine_forecasts (
+    user_id INTEGER NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    engine TEXT NOT NULL,
+    horizon TEXT NOT NULL,
+    origin_ts TEXT NOT NULL,
+    target_ts TEXT NOT NULL,
+    source TEXT NOT NULL,
+    classification TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, idempotency_key)
+);
+CREATE TABLE IF NOT EXISTS nifty_engine_outcomes (
+    user_id INTEGER NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    target_ts TEXT NOT NULL,
+    actual_price DOUBLE PRECISION NOT NULL,
+    outcome_status TEXT NOT NULL,
+    range_hit INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, idempotency_key)
+);
 """
 
 # User-content tables that will be scoped to a workspace. Account, auth,
@@ -3119,6 +3142,53 @@ class Store:
                 "FROM nifty_calendar_sessions WHERE available_at <= ? "
                 "ORDER BY session_date ASC, version DESC",
                 (as_of,))]
+
+    def save_nifty_engine_forecast(self, user_id: int, idempotency_key: str,
+                                   forecast: dict, *, source: str = "upstox") -> bool:
+        """Persist immutable engine forecast; identical retries are idempotent."""
+        payload = json.dumps(forecast, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO nifty_engine_forecasts "
+                "(user_id, idempotency_key, engine, horizon, origin_ts, target_ts, "
+                "source, classification, payload_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (user_id, idempotency_key) DO NOTHING",
+                (user_id, idempotency_key, forecast["engine"], forecast["horizon"],
+                 forecast["origin_ts"], forecast["target_ts"], source,
+                 forecast["classification"], payload))
+            if cur.rowcount == 1:
+                return True
+            row = conn.execute(
+                "SELECT payload_json FROM nifty_engine_forecasts "
+                "WHERE user_id = ? AND idempotency_key = ?",
+                (user_id, idempotency_key)).fetchone()
+            if row is None or row[0] != payload:
+                raise ValueError("conflicting engine forecast; immutable forecast retained")
+            return False
+
+    def load_nifty_engine_forecast(self, user_id: int, idempotency_key: str) -> dict | None:
+        """Load a user-scoped immutable engine forecast."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM nifty_engine_forecasts "
+                "WHERE user_id = ? AND idempotency_key = ?",
+                (user_id, idempotency_key)).fetchone()
+        return json.loads(row[0]) if row is not None else None
+
+    def save_nifty_engine_outcome(self, user_id: int, idempotency_key: str, *,
+                                  target_ts: str, actual_price: float,
+                                  outcome_status: str, range_hit: bool) -> bool:
+        """Persist immutable outcome separately from forecast."""
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO nifty_engine_outcomes "
+                "(user_id, idempotency_key, target_ts, actual_price, outcome_status, range_hit) "
+                "VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (user_id, idempotency_key) DO NOTHING",
+                (user_id, idempotency_key, target_ts, float(actual_price),
+                 outcome_status, 1 if range_hit else 0))
+            return cur.rowcount == 1
 
     def save_nifty_feature_records(self, user_id: int, records: list[dict]) -> dict[str, int]:
         """Persist immutable point-in-time feature records; differing revisions fail closed."""
