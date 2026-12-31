@@ -80,6 +80,7 @@ jobs:
           tests.test_planner
           tests.test_prediction
           tests.test_nifty_engines
+          tests.test_nifty_registry
           tests.test_realdata
           tests.test_route_split
           tests.test_settings

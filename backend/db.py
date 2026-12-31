@@ -644,6 +644,17 @@ CREATE TABLE IF NOT EXISTS nifty_engine_forecasts (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (user_id, idempotency_key)
 );
+CREATE TABLE IF NOT EXISTS nifty_experiment_registry (
+    experiment_id TEXT PRIMARY KEY,
+    champion_version TEXT NOT NULL,
+    challenger_version TEXT NOT NULL,
+    feature_version TEXT NOT NULL,
+    dataset_version TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    evidence_sha256 TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS nifty_engine_outcomes (
     user_id INTEGER NOT NULL,
     idempotency_key TEXT NOT NULL,
@@ -3234,6 +3245,36 @@ class Store:
                 (user_id, idempotency_key, target_ts, float(actual_price),
                  outcome_status, 1 if range_hit else 0))
             return cur.rowcount == 1
+
+    def save_nifty_experiment(self, manifest: dict) -> bool:
+        """Persist immutable champion-challenger experiment manifest."""
+        payload = json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO nifty_experiment_registry "
+                "(experiment_id, champion_version, challenger_version, feature_version, "
+                "dataset_version, decision, evidence_sha256, payload_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (experiment_id) DO NOTHING",
+                (manifest["experiment_id"], manifest["champion_version"],
+                 manifest["challenger_version"], manifest["feature_version"],
+                 manifest["dataset_version"], manifest["decision"],
+                 manifest["evidence_sha256"], payload))
+            if cur.rowcount == 1:
+                return True
+            row = conn.execute(
+                "SELECT payload_json FROM nifty_experiment_registry WHERE experiment_id = ?",
+                (manifest["experiment_id"],)).fetchone()
+            if row is None or row[0] != payload:
+                raise ValueError("conflicting experiment manifest; immutable record retained")
+            return False
+
+    def load_nifty_experiment(self, experiment_id: str) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM nifty_experiment_registry WHERE experiment_id = ?",
+                (experiment_id,)).fetchone()
+        return json.loads(row[0]) if row is not None else None
 
     def save_nifty_feature_records(self, user_id: int, records: list[dict]) -> dict[str, int]:
         """Persist immutable point-in-time feature records; differing revisions fail closed."""
