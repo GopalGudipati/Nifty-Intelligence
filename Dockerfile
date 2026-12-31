@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # --- build stage: resolve dependencies into wheels -------------------------
-FROM python:3.12-slim AS builder
+FROM python:3.15-slim AS builder
 
 WORKDIR /build
 COPY requirements.txt requirements-prod.txt ./
@@ -8,7 +8,7 @@ RUN pip wheel --no-cache-dir --wheel-dir /wheels \
     -r requirements.txt -r requirements-prod.txt
 
 # --- runtime stage: minimal image, non-root, production server -------------
-FROM python:3.12-slim AS runtime
+FROM python:3.15-slim AS runtime
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
