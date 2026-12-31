@@ -222,6 +222,74 @@ class PlaywrightSmokeTests(unittest.TestCase):
         self.page.locator('canvas[aria-label="Strategy payoff"]').wait_for()
         self.assertEqual(self.errors, [])
 
+    def test_nifty_snapshot_and_forecast_keep_sources_separate(self):
+        # Disable the service worker so route fixtures cannot be masked by its cache.
+        context = self.browser.new_context(service_workers="block")
+        self.addCleanup(context.close)
+        self.page = context.new_page()
+        self.page.set_default_timeout(60_000)
+        self.page.on("pageerror", lambda exc: self.errors.append(str(exc)))
+        self.sign_up("nifty_sources")
+
+        spot = 25300.0
+        reference: float | None = 25000.0
+
+        def chain_response(route):
+            route.fulfill(json={"chain": {
+                "provider": "upstox", "source": "upstox",
+                "underlying_instrument": "NSE_INDEX|Nifty 50",
+                "current_price": spot, "is_simulated": False,
+                "source_ts": None, "timestamp_verified": False,
+                "freshness_state": "unavailable", "display_only": True,
+                "fetched_at": "2026-12-30T06:30:00+00:00",
+                "expiry": "2027-01-05", "expiries": ["2027-01-05"],
+                "calls": [], "puts": [],
+            }})
+
+        def forecast_response(route):
+            route.fulfill(json={
+                "current_price": reference, "generated_at": "2026-12-30T09:30:00",
+                "predictions": [{"horizon_days": 1, "predicted_price": 25100.0,
+                                 "change_pct": 0.4, "low": 24900.0, "high": 25200.0}],
+                "signal": "BUY",
+            })
+
+        self.page.route("**/api/indices/NIFTY/options/chain**", chain_response)
+        self.page.route("**/api/stocks/NIFTY/prediction", forecast_response)
+        self.page.goto(f"{self.url}/nifty")
+        self.page.get_by_text("Upstox option-chain snapshot", exact=True).wait_for()
+        self.page.get_by_text("₹25,300.00", exact=True).wait_for()
+        self.page.get_by_text("Display only", exact=True).wait_for()
+        self.page.get_by_text("Exchange timestamp unavailable", exact=False).wait_for()
+        self.page.get_by_role("button", name="Generate", exact=True).click()
+        self.page.get_by_text("+100.00 pts", exact=True).wait_for()
+        target = self.page.get_by_role("cell", name="₹25,100.00", exact=True)
+        target.wait_for()
+
+        # A changed option-chain spot must not move the existing forecast or range.
+        spot = 25400.0
+        self.page.get_by_role("button", name="Refresh chain").click()
+        self.page.get_by_text("₹25,400.00", exact=True).wait_for()
+        self.assertTrue(target.is_visible())
+        self.assertTrue(self.page.get_by_text("+100.00 pts", exact=True).is_visible())
+
+        # Missing reference must not manufacture a point move.
+        reference = None
+        self.page.get_by_role("button", name="Generate", exact=True).click()
+        self.page.get_by_text("Forecast reference: —", exact=True).wait_for()
+        self.assertFalse(self.page.get_by_text("+100.00 pts", exact=True).is_visible())
+        self.assertTrue(target.is_visible())
+
+        with self.page.expect_response(
+            "**/api/stocks/NIFTY/history?range=1D&format=ohlc&agg=day"
+        ) as response:
+            self.page.get_by_role("button", name="1D", exact=True).click()
+        self.assertTrue(response.value.ok)
+        self.assertEqual(self.page.get_by_text("Live Upstox Ticks", exact=False).count(), 0)
+        self.page.locator("#main").get_by_role("link", name="Option chain", exact=True).click()
+        self.page.get_by_role("heading", name="Index options", exact=True).wait_for()
+        self.assertEqual(self.errors, [])
+
     def test_add_and_remove_holding(self):
         self.sign_up("money_user")
         self.page.goto(f"{self.url}/portfolio")
