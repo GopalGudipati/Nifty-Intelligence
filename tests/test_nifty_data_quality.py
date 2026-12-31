@@ -82,9 +82,22 @@ class TestNiftyDataQuality(unittest.TestCase):
                 self.assertEqual(report["components"]["observed_bars"], 0)
                 self.assertEqual(report["components"]["missing_bars"], 1)
 
-    def test_persistence_isolation_coverage_and_api_endpoint(self):
-        from backend.app_runtime import create_app
+    def test_completed_intraday_candles_derive_close_from_interval(self):
+        for timeframe, minutes in (("5minute", 5), ("15minute", 15)):
+            with self.subTest(timeframe=timeframe):
+                start = ORIGIN - timedelta(minutes=minutes)
+                report = evaluate_pit_data_quality(
+                    instrument=NIFTY_SPOT_INSTRUMENT, timeframe=timeframe,
+                    session_date="2026-12-30", origin=ORIGIN.isoformat(),
+                    expected_bars=1, bars=[{
+                        "date": start.isoformat(), "candle_start": start.isoformat(),
+                        "received_at": ORIGIN.isoformat(), "close": 25800.0,
+                    }],
+                )
+                self.assertTrue(report["forecast_allowed"])
+                self.assertEqual(report["components"]["observed_bars"], 1)
 
+    def test_persistence_isolation_and_coverage(self):
         cov = build_timeframe_coverage({"day": (51, 51), "week": (50, 51)})
         self.assertEqual(cov["day"]["status"], "ok")
         self.assertEqual(cov["5minute"]["status"], "unavailable")
@@ -104,6 +117,11 @@ class TestNiftyDataQuality(unittest.TestCase):
             self.assertEqual(len(store.load_nifty_quality_reports(1, NIFTY_SPOT_INSTRUMENT)), 1)
             self.assertEqual(store.load_nifty_quality_reports(2, NIFTY_SPOT_INSTRUMENT), [])
 
+    def test_api_endpoint_unavailable_without_eligible_bars(self):
+        from backend.app_runtime import create_app
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = str(Path(tmp) / "quality.db")
             app = create_app(db_path=db_path, start_live=False, auth_required=False)
             resp = app.test_client().get("/api/nifty/data-quality")
             self.assertEqual(resp.status_code, 200)

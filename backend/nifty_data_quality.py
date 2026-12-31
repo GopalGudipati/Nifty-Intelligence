@@ -47,7 +47,8 @@ def evaluate_pit_data_quality(
         raise DataQualityError(f"quality: unsupported timeframe {timeframe!r}")
     origin_dt = _parse_utc(origin, label="origin")
     origin_iso = origin_dt.isoformat()
-    is_eod_tf = NORMALIZED_INTERVALS[timeframe] is None
+    interval_minutes = NORMALIZED_INTERVALS[timeframe]
+    is_eod_tf = interval_minutes is None
     stale_window = 7 * 86400 if is_eod_tf else 900
 
     if is_holiday:
@@ -100,9 +101,9 @@ def evaluate_pit_data_quality(
             recv_dt = _parse_utc(recv_ts, label="received_at")
             if close_ts:
                 close_dt = _parse_utc(close_ts, label="close_ts")
-            elif not is_eod_tf:
+            elif interval_minutes is not None:
                 close_dt = _parse_utc(row.get("candle_start"), label="candle_start") + timedelta(
-                    minutes=NORMALIZED_INTERVALS[timeframe]
+                    minutes=interval_minutes
                 )
             else:
                 start = _parse_utc(row.get("candle_start"), label="candle_start").astimezone(IST)
