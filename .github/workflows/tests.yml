@@ -81,6 +81,7 @@ jobs:
           tests.test_prediction
           tests.test_nifty_engines
           tests.test_nifty_engines_api
+          tests.test_nifty_research_ux_api
           tests.test_nifty_registry
           tests.test_realdata
           tests.test_route_split

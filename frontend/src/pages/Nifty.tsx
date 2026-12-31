@@ -63,6 +63,7 @@ export default function Nifty() {
   }, [chain]);
   const expiries: string[] = chain.expiries ?? (chain.expiry ? [chain.expiry] : []);
   const breadth = useApi("/api/market-breadth?market=IN");
+  const researchQ = useApi("/api/nifty/research-ux");
   const series: Bar[] = history.data?.series ?? NONE;
   const lines = useMemo(() => [{ values: smaValues(series.map((p) => p.close), 50), color: "#388bfd", label: "SMA50" }], [series]);
   return (
@@ -136,6 +137,26 @@ export default function Nifty() {
                 {e.contradictory_evidence.length > 0 && <p className="text-xs text-muted-foreground">Opposing: {e.contradictory_evidence.join("; ")}</p>}
               </div>
             ))}
+          </div>
+        )}</Async>
+        <Async q={researchQ} rows={2}>{(d) => (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-muted-foreground">
+            <div className="rounded-lg border p-3 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-foreground">Explanation ({d.explanation?.classification ?? "NO_SIGNAL"})</span>
+                <Badge variant="secondary">{d.explanation?.regime ?? "UNCLEAR"}</Badge>
+              </div>
+              <p>Uncertainty: {d.explanation?.uncertainty_reason ?? "NO_DATA_UNAVAILABLE"} · Version: {d.version}</p>
+              <p>Invalidation: {d.explanation?.invalidation_rule ?? "—"}</p>
+            </div>
+            <div className="rounded-lg border p-3 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-foreground">Replay &amp; Champion-Challenger</span>
+                <Badge variant="warning">{d.champion_challenger?.status ?? "BLOCKED"}</Badge>
+              </div>
+              <p>{d.replay?.label ?? "Historical Replay (Research Only)"}: {d.replay?.status ?? "unavailable"}</p>
+              <p>Matched origins: {d.champion_challenger?.matched_origins ?? 0} · Baseline delta: {d.champion_challenger?.baseline_delta_pts ?? "—"}</p>
+            </div>
           </div>
         )}</Async>
       </Section>

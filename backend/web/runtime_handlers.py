@@ -4308,6 +4308,45 @@ def register_runtime_handlers(app, ctx):
             component_reasons=['no_eligible_bars_at_origin'],
         )
 
+    @app.get('/api/nifty/research-ux')
+    def api_nifty_research_ux():
+        from backend.nifty_workflow import IST, MODEL_VERSION
+
+        now_ist = datetime.now(IST)
+        return jsonify(
+            version=MODEL_VERSION,
+            experimental=True,
+            calibrated=False,
+            orders_allowed=False,
+            explanation={
+                'source': 'upstox_live_required',
+                'origin_ts': now_ist.isoformat(),
+                'regime': 'UNCLEAR',
+                'classification': 'NO_SIGNAL',
+                'probabilities': None,
+                'uncertainty_reason': 'NO_DATA_UNAVAILABLE',
+                'supporting_evidence': [],
+                'contradictory_evidence': ['live Upstox observations unavailable'],
+                'invalidation_rule': 'ABSTAIN until verified live observations arrive',
+            },
+            replay={
+                'status': 'unavailable',
+                'is_live_evidence': False,
+                'label': 'Historical Replay (Research Only)',
+                'steps': [],
+            },
+            champion_challenger={
+                'status': 'BLOCKED',
+                'champion_version': MODEL_VERSION,
+                'challenger_version': 'phase4-exp-v2',
+                'matched_origins': 0,
+                'baseline_delta_pts': None,
+                'abstention_rate': None,
+                'interval_coverage': None,
+                'scope': 'real_vs_simulated_separated',
+            },
+        )
+
     @app.get('/api/i18n')
     def api_i18n():
         settings = ctx.store.settings(current_user_id())
