@@ -281,3 +281,44 @@ def read_derivatives(store: Store, user_id: int, expiry: str, origin: str, *, no
     snapshot = store.latest_upstox_derivative_snapshot(user_id, NIFTY_SPOT_INSTRUMENT, expiry, origin_ts)
     return {"status": "available" if snapshot is not None else "unavailable", "origin": origin_ts,
             "production_eligible": False, "snapshot": snapshot}
+
+
+def capture_verified_spot_and_options(
+    spot_obs: dict,
+    options_obs: dict,
+    *,
+    now: datetime | None = None,
+) -> dict:
+    """Fail-closed gate for timestamp-verified NIFTY spot and option-leg observations (#276)."""
+    from backend.nifty_feed import validate_nifty_live_inputs
+
+    if not isinstance(options_obs, dict) or options_obs.get("leg") not in ("CE", "PE"):
+        return {
+            "ok": False,
+            "status": "NO_SIGNAL",
+            "reason": "options observation must include valid leg ('CE' or 'PE')",
+        }
+    for field in ("ltp", "oi", "iv"):
+        val = options_obs.get(field)
+        if val is not None and (isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val)):
+            return {
+                "ok": False,
+                "status": "NO_SIGNAL",
+                "reason": f"non-finite options field: {field}",
+            }
+
+    gate = validate_nifty_live_inputs(spot_obs, options_obs, now=now)
+    if not gate.get("data_valid"):
+        return {
+            "ok": False,
+            "status": "NO_SIGNAL",
+            "reason": gate.get("reason", "unverified live inputs"),
+        }
+    return {
+        "ok": True,
+        "status": "OK",
+        "reason": "",
+        "spot": spot_obs,
+        "options": options_obs,
+        "skew_seconds": gate["skew_seconds"],
+    }
