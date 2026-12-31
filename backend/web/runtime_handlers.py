@@ -4292,6 +4292,22 @@ def register_runtime_handlers(app, ctx):
             ledger=ledger,
         )
 
+    @app.get('/api/nifty/data-quality')
+    def api_nifty_data_quality():
+        from backend.nifty_data_quality import QUALITY_CONTRACT_VERSION, build_timeframe_coverage
+        from backend.nifty_workflow import IST
+
+        now_ist = datetime.now(IST)
+        coverage = build_timeframe_coverage({})
+        return jsonify(
+            contract_version=QUALITY_CONTRACT_VERSION,
+            origin=now_ist.isoformat(),
+            status='unavailable',
+            forecast_allowed=False,
+            coverage=coverage,
+            component_reasons=['no_eligible_bars_at_origin'],
+        )
+
     @app.get('/api/i18n')
     def api_i18n():
         settings = ctx.store.settings(current_user_id())

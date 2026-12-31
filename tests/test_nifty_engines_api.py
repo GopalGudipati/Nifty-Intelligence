@@ -29,3 +29,9 @@ class TestNiftyEnginesApi(unittest.TestCase):
             filtered = client.get("/api/nifty/engines?horizon=30m")
             self.assertEqual(filtered.status_code, 200)
             self.assertEqual(len(filtered.get_json()["engines"]), 1)
+            self.assertEqual(filtered.get_json()["engines"][0]["horizon"], "30m")
+
+            # Both NIFTY routes must remain registered after merging #305.
+            quality = client.get("/api/nifty/data-quality")
+            self.assertEqual(quality.status_code, 200)
+            self.assertFalse(quality.get_json()["forecast_allowed"])
