@@ -150,3 +150,74 @@ def read_history(
         if rows else "unavailable",
         "coverage_verified": False, "candles": rows,
     }
+
+
+def load_authorized_nifty_series(
+    store: Store, user_id: int, key: object, interval: str, start: object, end: object,
+    *, now: datetime | None = None,
+) -> dict:
+    """Load user-scoped cached Upstox candles for real forecasts without simulated fallback."""
+    data = read_history(store, user_id, key, interval, start, end, now=now)
+    candles = data["candles"]
+    if not candles:
+        return {
+            "ok": False,
+            "status": "NO_SIGNAL",
+            "reason": "no authorized Upstox cached bars for requested range",
+            "instrument_key": data["instrument_key"],
+            "interval": interval,
+            "source": "upstox",
+            "freshness_state": "unavailable",
+            "closes": [],
+            "candles": [],
+        }
+    closes = [float(c["close"]) for c in candles]
+    return {
+        "ok": True,
+        "status": "OK",
+        "reason": "",
+        "instrument_key": data["instrument_key"],
+        "interval": interval,
+        "source": "upstox",
+        "freshness_state": data["freshness_state"],
+        "closes": closes,
+        "candles": candles,
+    }
+
+
+def forecast_from_authorized_history(
+    store: Store, user_id: int, key: object, interval: str, start: object, end: object,
+    *, min_bars: int = 120, now: datetime | None = None,
+) -> dict:
+    """Run prediction solely from authorized user-scoped Upstox candles; abstain if missing."""
+    from backend.prediction import predict_symbol
+
+    series = load_authorized_nifty_series(store, user_id, key, interval, start, end, now=now)
+    if not series["ok"] or len(series["closes"]) < min_bars:
+        reason = series["reason"] or f"insufficient Upstox bars ({len(series['closes'])} < {min_bars})"
+        return {
+            "classification": "NO_SIGNAL",
+            "reason": reason,
+            "source": "upstox",
+            "freshness_state": series["freshness_state"],
+            "real": True,
+            "predictions": [],
+        }
+    try:
+        pred = predict_symbol("NIFTY", series["closes"])
+    except ValueError as exc:
+        return {
+            "classification": "NO_SIGNAL",
+            "reason": str(exc),
+            "source": "upstox",
+            "freshness_state": series["freshness_state"],
+            "real": True,
+            "predictions": [],
+        }
+    return {
+        **pred,
+        "classification": "OK",
+        "source": "upstox",
+        "freshness_state": series["freshness_state"],
+        "real": True,
+    }

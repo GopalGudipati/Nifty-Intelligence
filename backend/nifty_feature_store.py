@@ -175,7 +175,7 @@ def build_point_in_time_features(
             chain = snap.get("chain") or {}
             basis = snap.get("futures_basis") or {}
             metrics = {
-                "deriv.pcr_oi": (_finite_or_none(chain.get("pcr_oi")), "ratio"),
+                "deriv.pcr_oi": (_finite_or_none(chain.get("pcr")), "ratio"),
                 "deriv.atm_iv": (_finite_or_none(chain.get("atm_iv")), "percent"),
                 "deriv.futures_basis_pts": (_finite_or_none(basis.get("basis_points")), "points"),
             }
@@ -224,7 +224,7 @@ def build_point_in_time_features(
                     received_at=chosen.get("received_at") or chosen.get("available_at"),
                     missing_reason=None if val is not None else "nonfinite_or_null_value",
                     eligibility="research_only" if val is not None else "blocked",
-                    source_payload=chosen,
+                    source_payload={**chosen, "value": val} if val is None else chosen,
                 ))
             else:
                 sample = candidates[0]

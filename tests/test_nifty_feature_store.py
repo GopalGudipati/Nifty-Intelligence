@@ -125,6 +125,24 @@ class TestNiftyFeatureStore(unittest.TestCase):
         )
         self.assertTrue(all(r.missing_reason == "expiry_mismatch" for r in recs))
 
+        deriv["snapshot"]["expiry"] = EXPIRY
+        deriv["snapshot"]["chain"] = {"pcr": 1.12}
+        actual_chain = build_point_in_time_features(
+            origin=ORIGIN.isoformat(), horizon="1d", instrument=NIFTY_SPOT_INSTRUMENT,
+            expiry=EXPIRY, derivatives_snapshot=deriv,
+        )
+        by_name = {rec.feature: rec for rec in actual_chain}
+        self.assertEqual(by_name["deriv.pcr_oi"].value, 1.12)
+        self.assertIsNone(by_name["deriv.atm_iv"].value)
+
+        invalid = build_point_in_time_features(
+            origin=ORIGIN.isoformat(), horizon="1d", instrument=NIFTY_SPOT_INSTRUMENT,
+            module_observations={"vol": [{"feature": "bad", "value": float("nan"),
+                                         "available_at": ORIGIN.isoformat()}]},
+        )
+        self.assertEqual(invalid[0].eligibility, "blocked")
+        self.assertIsNone(invalid[0].value)
+
         dup_obs = {
             "flows": [
                 {"feature": "fii", "value": 10.0, "unit": "cr", "available_at": ORIGIN.isoformat()},
