@@ -70,6 +70,7 @@ jobs:
           tests.test_nifty_regime_selection
           tests.test_nifty_indicators
           tests.test_nifty_features
+          tests.test_nifty_feature_store
           tests.test_notification_prefs
           tests.test_notifications
           tests.test_observability
