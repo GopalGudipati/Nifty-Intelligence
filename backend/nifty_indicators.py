@@ -70,3 +70,182 @@ def simulate_trade_with_costs(
         },
     }
 
+
+def compute_cpr_pivots(high: float, low: float, close: float) -> dict[str, float]:
+    """Compute Central Pivot Range (CPR) and standard floor pivots."""
+    pivot = (high + low + close) / 3.0
+    bc = (high + low) / 2.0
+    tc = (2.0 * pivot) - bc
+    low_band, high_band = min(bc, tc), max(bc, tc)
+    r1 = (2.0 * pivot) - low
+    s1 = (2.0 * pivot) - high
+    r2 = pivot + (high - low)
+    s2 = pivot - (high - low)
+    width_pct = ((high_band - low_band) / pivot * 100.0) if pivot > 0 else 0.0
+    return {
+        "pivot": round(pivot, 4),
+        "bc": round(low_band, 4),
+        "tc": round(high_band, 4),
+        "r1": round(r1, 4),
+        "s1": round(s1, 4),
+        "r2": round(r2, 4),
+        "s2": round(s2, 4),
+        "width_pct": round(width_pct, 4),
+    }
+
+
+def compute_prior_day_levels(prior_session_bars: Sequence[dict]) -> dict[str, float | None]:
+    """Compute prior-day high/low/close levels; returns None if empty."""
+    if not prior_session_bars:
+        return {"pdh": None, "pdl": None, "pdc": None}
+    return {
+        "pdh": round(max(float(b["high"]) for b in prior_session_bars), 4),
+        "pdl": round(min(float(b["low"]) for b in prior_session_bars), 4),
+        "pdc": round(float(prior_session_bars[-1]["close"]), 4),
+    }
+
+
+def compute_opening_range(session_bars: Sequence[dict], bars_count: int = 3) -> dict[str, float | None]:
+    """Compute opening range high/low over the first bars_count completed session bars."""
+    if bars_count <= 0 or len(session_bars) < bars_count:
+        return {"orh": None, "orl": None, "width_pts": None}
+    window = session_bars[:bars_count]
+    orh = max(float(b["high"]) for b in window)
+    orl = min(float(b["low"]) for b in window)
+    return {"orh": round(orh, 4), "orl": round(orl, 4), "width_pts": round(orh - orl, 4)}
+
+
+def compute_obv(closes: Sequence[float], volumes: Sequence[float]) -> list[float]:
+    """Compute cumulative On-Balance Volume."""
+    if len(closes) != len(volumes) or not closes:
+        return []
+    out = [0.0]
+    for i in range(1, len(closes)):
+        if closes[i] > closes[i - 1]:
+            out.append(round(out[-1] + float(volumes[i]), 4))
+        elif closes[i] < closes[i - 1]:
+            out.append(round(out[-1] - float(volumes[i]), 4))
+        else:
+            out.append(out[-1])
+    return out
+
+
+def compute_anchored_vwap(bars: Sequence[dict], anchor_index: int = 0) -> list[float | None]:
+    """Compute Anchored VWAP starting at anchor_index (None prior or zero volume)."""
+    if not bars or anchor_index < 0 or anchor_index >= len(bars):
+        return [None] * len(bars)
+    out: list[float | None] = [None] * anchor_index
+    cum_pv = 0.0
+    cum_vol = 0.0
+    for b in bars[anchor_index:]:
+        tp = (float(b["high"]) + float(b["low"]) + float(b["close"])) / 3.0
+        vol = float(b.get("volume", 0.0))
+        cum_pv += tp * vol
+        cum_vol += vol
+        out.append(round(cum_pv / cum_vol, 4) if cum_vol > 0 else None)
+    return out
+
+
+def compute_supertrend(
+    highs: Sequence[float],
+    lows: Sequence[float],
+    closes: Sequence[float],
+    period: int = 10,
+    multiplier: float = 3.0,
+) -> list[dict | None]:
+    """Compute Supertrend (ATR-based trend band) with explicit direction."""
+    n = len(closes)
+    if n == 0 or len(highs) != n or len(lows) != n or period <= 0 or n < period:
+        return [None] * n
+    tr = [highs[0] - lows[0]] + [
+        max(highs[i] - lows[i], abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1]))
+        for i in range(1, n)
+    ]
+    atr_val = sum(tr[:period]) / period
+    out: list[dict | None] = [None] * (period - 1)
+    final_upper = 0.0
+    final_lower = 0.0
+    direction = "UP"
+    for i in range(period - 1, n):
+        if i >= period:
+            atr_val = (atr_val * (period - 1) + tr[i]) / period
+        mid = (highs[i] + lows[i]) / 2.0
+        basic_upper = mid + multiplier * atr_val
+        basic_lower = mid - multiplier * atr_val
+        if i == period - 1:
+            final_upper, final_lower = basic_upper, basic_lower
+            direction = "UP" if closes[i] >= final_lower else "DOWN"
+        else:
+            final_upper = basic_upper if basic_upper < final_upper or closes[i - 1] > final_upper else final_upper
+            final_lower = basic_lower if basic_lower > final_lower or closes[i - 1] < final_lower else final_lower
+            if direction == "UP" and closes[i] < final_lower:
+                direction = "DOWN"
+            elif direction == "DOWN" and closes[i] > final_upper:
+                direction = "UP"
+        val = final_lower if direction == "UP" else final_upper
+        out.append({"value": round(val, 4), "direction": direction})
+    return out
+
+
+def compute_adx(
+    highs: Sequence[float], lows: Sequence[float], closes: Sequence[float], period: int = 14
+) -> list[float | None]:
+    """Compute Wilder Average Directional Index (ADX)."""
+    n = len(closes)
+    if n < 2 * period or len(highs) != n or len(lows) != n or period <= 0:
+        return [None] * n
+    tr, plus_dm, minus_dm = [], [], []
+    for i in range(1, n):
+        tr.append(max(highs[i] - lows[i], abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1])))
+        up = highs[i] - highs[i - 1]
+        dn = lows[i - 1] - lows[i]
+        plus_dm.append(up if up > dn and up > 0 else 0.0)
+        minus_dm.append(dn if dn > up and dn > 0 else 0.0)
+
+    sm_tr = sum(tr[:period])
+    sm_p = sum(plus_dm[:period])
+    sm_m = sum(minus_dm[:period])
+    dx_list: list[float] = []
+    out: list[float | None] = [None] * n
+
+    for i in range(period - 1, len(tr)):
+        if i >= period:
+            sm_tr = sm_tr - (sm_tr / period) + tr[i]
+            sm_p = sm_p - (sm_p / period) + plus_dm[i]
+            sm_m = sm_m - (sm_m / period) + minus_dm[i]
+        p_di = 100.0 * (sm_p / sm_tr) if sm_tr > 0 else 0.0
+        m_di = 100.0 * (sm_m / sm_tr) if sm_tr > 0 else 0.0
+        dx = (100.0 * abs(p_di - m_di) / (p_di + m_di)) if (p_di + m_di) > 0 else 0.0
+        dx_list.append(dx)
+        if len(dx_list) == period:
+            adx = sum(dx_list) / period
+            out[i + 1] = round(adx, 4)
+        elif len(dx_list) > period:
+            prev_adx = out[i]
+            assert prev_adx is not None
+            out[i + 1] = round(((prev_adx * (period - 1)) + dx) / period, 4)
+    return out
+
+
+def compute_ichimoku(
+    highs: Sequence[float],
+    lows: Sequence[float],
+    tenkan_period: int = 9,
+    kijun_period: int = 26,
+    senkou_b_period: int = 52,
+) -> dict[str, float | None]:
+    """Compute latest Ichimoku Tenkan-sen, Kijun-sen, Senkou Span A, and Senkou Span B."""
+    n = len(highs)
+    if n != len(lows) or n < tenkan_period:
+        return {"tenkan": None, "kijun": None, "senkou_a": None, "senkou_b": None}
+    tenkan = (max(highs[-tenkan_period:]) + min(lows[-tenkan_period:])) / 2.0
+    kijun = ((max(highs[-kijun_period:]) + min(lows[-kijun_period:])) / 2.0) if n >= kijun_period else None
+    senkou_a = ((tenkan + kijun) / 2.0) if kijun is not None else None
+    senkou_b = ((max(highs[-senkou_b_period:]) + min(lows[-senkou_b_period:])) / 2.0) if n >= senkou_b_period else None
+    return {
+        "tenkan": round(tenkan, 4),
+        "kijun": round(kijun, 4) if kijun is not None else None,
+        "senkou_a": round(senkou_a, 4) if senkou_a is not None else None,
+        "senkou_b": round(senkou_b, 4) if senkou_b is not None else None,
+    }
+
