@@ -11,9 +11,9 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import UTC, datetime, timedelta
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime, timedelta
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FRONTEND = os.path.join(ROOT, "frontend")
