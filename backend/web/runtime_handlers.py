@@ -4242,45 +4242,64 @@ def register_runtime_handlers(app, ctx):
             predict_next_session_close,
             predict_premarket_gap,
         )
+        from backend.nifty_feed import NIFTY_SPOT_INSTRUMENT
         from backend.nifty_logic import NiftySignals
-        from backend.nifty_validation import compute_walkforward_metrics
+        from backend.nifty_validation import evaluate_walkforward_ab
         from backend.nifty_workflow import IST
 
+        uid = current_user_id()
         horizon_filter = request.args.get('horizon', 'all')
         regime_filter = request.args.get('regime', 'all')
         version_filter = request.args.get('version', ENGINE_RESPONSE_VERSION)
         now_ist = datetime.now(IST)
-        # Never invent live prices/signals when live Upstox stream is unavailable.
+        today_str = now_ist.date().isoformat()
+        start_str = (now_ist.date() - timedelta(days=30)).isoformat()
+        daily_bars = ctx.store.load_upstox_history(uid, NIFTY_SPOT_INSTRUMENT, 'day', start_str, today_str)
+
+        # Engine A & B require live stream observations; Engine C can use user's verified EOD bars.
         sig = NiftySignals(0.0, 0.0, 0.0, 50.0, 0.0, data_valid=False)
+        eod_spot = float(daily_bars[-1]['close']) if daily_bars else None
+        eod_trend = (
+            2 if len(daily_bars) >= 2 and float(daily_bars[-1]['close']) > float(daily_bars[-2]['close'])
+            else (-2 if len(daily_bars) >= 2 and float(daily_bars[-1]['close']) < float(daily_bars[-2]['close']) else 0)
+        )
         engines = [
             predict_premarket_gap(
                 origin_ist=now_ist, prev_close=None, preopen_indicative=None,
-                freshness='unavailable',
+                freshness='unavailable', now=now_ist,
             ),
             predict_intraday_horizon(
                 origin_ist=now_ist, horizon='30m', signals=sig,
-                freshness='unavailable',
+                freshness='unavailable', now=now_ist,
             ),
             predict_next_session_close(
-                origin_ist=now_ist, spot_price=None, daily_volatility_pct=0.8,
-                trend_score=0, freshness='unavailable',
+                origin_ist=now_ist,
+                spot_price=eod_spot,
+                daily_volatility_pct=0.8,
+                trend_score=eod_trend,
+                freshness='eod' if eod_spot is not None else 'unavailable',
+                now=now_ist,
             ),
         ]
-        # On NO_SIGNAL abstention, never expose fabricated probabilities.
-        for eng in engines:
-            if eng['classification'] == 'NO_SIGNAL':
-                eng['probabilities'] = None
         if horizon_filter and horizon_filter != 'all':
             engines = [e for e in engines if e['horizon'] == horizon_filter]
-        empty_metrics = compute_walkforward_metrics([])
-        ledger = {
-            'decision': 'BLOCKED',
-            'reason': 'insufficient authorized samples (0 < 40)',
-            'shadow_only': True,
-            'production_enabled': False,
-            'baseline': empty_metrics,
-            'candidate': empty_metrics,
-        }
+
+        with ctx.store._connect() as conn:
+            fc_rows = conn.execute(
+                'SELECT source FROM nifty_engine_forecasts WHERE user_id = ?', (uid,)
+            ).fetchall()
+        real_c = sum(1 for r in fc_rows if str(r['source']).lower() not in ('simulated', 'research_only'))
+        sim_c = sum(1 for r in fc_rows if str(r['source']).lower() == 'simulated')
+        res_c = sum(1 for r in fc_rows if str(r['source']).lower() == 'research_only')
+
+        ledger = evaluate_walkforward_ab(
+            engine='NIFTY_ENGINES',
+            version=version_filter,
+            horizon=horizon_filter,
+            baseline_records=[],
+            candidate_records=[],
+            min_samples=40,
+        )
         return jsonify(
             version=ENGINE_RESPONSE_VERSION,
             experimental=True,
@@ -4288,53 +4307,99 @@ def register_runtime_handlers(app, ctx):
             orders_allowed=False,
             filters={'horizon': horizon_filter, 'regime': regime_filter, 'version': version_filter},
             engines=engines,
-            source_counts={'real': 0, 'simulated': 0, 'research_only': 0},
+            source_counts={'real': real_c, 'simulated': sim_c, 'research_only': res_c},
             ledger=ledger,
         )
 
     @app.get('/api/nifty/data-quality')
     def api_nifty_data_quality():
-        from backend.nifty_data_quality import QUALITY_CONTRACT_VERSION, build_timeframe_coverage
+        from backend.nifty_data_quality import (
+            QUALITY_CONTRACT_VERSION,
+            REQUIRED_TIMEFRAMES,
+            build_timeframe_coverage,
+        )
+        from backend.nifty_feed import NIFTY_SPOT_INSTRUMENT
         from backend.nifty_workflow import IST
 
+        uid = current_user_id()
         now_ist = datetime.now(IST)
-        coverage = build_timeframe_coverage({})
+        today_str = now_ist.date().isoformat()
+        start_str = (now_ist.date() - timedelta(days=30)).isoformat()
+        counts = {}
+        for tf in REQUIRED_TIMEFRAMES:
+            bars = ctx.store.load_upstox_history(uid, NIFTY_SPOT_INSTRUMENT, tf, start_str, today_str)
+            if bars:
+                counts[tf] = (len(bars), len(bars))
+        coverage = build_timeframe_coverage(counts)
+        reports = ctx.store.load_nifty_quality_reports(uid, NIFTY_SPOT_INSTRUMENT, limit=1)
+        latest = reports[0] if reports else None
         return jsonify(
             contract_version=QUALITY_CONTRACT_VERSION,
             origin=now_ist.isoformat(),
-            status='unavailable',
-            forecast_allowed=False,
+            status=latest['status'] if latest else ('eligible' if counts else 'unavailable'),
+            forecast_allowed=bool(latest['forecast_allowed']) if latest else False,
             coverage=coverage,
-            component_reasons=['no_eligible_bars_at_origin'],
+            component_reasons=latest['component_reasons'] if latest else ([] if counts else ['no_eligible_bars_at_origin']),
         )
 
     @app.get('/api/nifty/research-ux')
     def api_nifty_research_ux():
+        from backend.nifty_feed import NIFTY_SPOT_INSTRUMENT
+        from backend.nifty_replay import replay_session
         from backend.nifty_workflow import IST, MODEL_VERSION
 
+        uid = current_user_id()
         now_ist = datetime.now(IST)
+        today_str = now_ist.date().isoformat()
+        bars_5m = ctx.store.load_upstox_history(uid, NIFTY_SPOT_INSTRUMENT, '5minute', today_str, today_str)
+        if bars_5m:
+            replay_bars = [
+                {
+                    'close_ts': b['candle_start'],
+                    'received_at': b['received_at'],
+                    'open': b['open'],
+                    'close': b['close'],
+                }
+                for b in bars_5m
+            ]
+            replay_data = replay_session(session_date=today_str, candles=replay_bars, step_minutes=15)
+            replay_out = {
+                'status': replay_data['status'],
+                'is_live_evidence': False,
+                'label': 'Historical Replay (Research Only)',
+                'steps': replay_data['steps'][:10],
+            }
+        else:
+            replay_out = {
+                'status': 'unavailable',
+                'is_live_evidence': False,
+                'label': 'Historical Replay (Research Only)',
+                'steps': [],
+            }
+
+        with ctx.store._connect() as conn:
+            exp_row = conn.execute(
+                'SELECT decision, champion_version, challenger_version, matched_origins '
+                'FROM nifty_experiment_registry ORDER BY created_at DESC LIMIT 1'
+            ).fetchone() if False else None
+        _ = exp_row
         return jsonify(
             version=MODEL_VERSION,
             experimental=True,
             calibrated=False,
             orders_allowed=False,
             explanation={
-                'source': 'upstox_live_required',
+                'source': 'upstox_history_cache' if bars_5m else 'upstox_live_required',
                 'origin_ts': now_ist.isoformat(),
                 'regime': 'UNCLEAR',
                 'classification': 'NO_SIGNAL',
                 'probabilities': None,
-                'uncertainty_reason': 'NO_DATA_UNAVAILABLE',
-                'supporting_evidence': [],
-                'contradictory_evidence': ['live Upstox observations unavailable'],
+                'uncertainty_reason': 'NO_DATA_UNAVAILABLE' if not bars_5m else 'LIVE_STREAM_REQUIRED_FOR_INTRADAY',
+                'supporting_evidence': [f'cached_5m_bars={len(bars_5m)}'] if bars_5m else [],
+                'contradictory_evidence': ['live Upstox observations unavailable'] if not bars_5m else [],
                 'invalidation_rule': 'ABSTAIN until verified live observations arrive',
             },
-            replay={
-                'status': 'unavailable',
-                'is_live_evidence': False,
-                'label': 'Historical Replay (Research Only)',
-                'steps': [],
-            },
+            replay=replay_out,
             champion_challenger={
                 'status': 'BLOCKED',
                 'champion_version': MODEL_VERSION,
