@@ -9,7 +9,6 @@ from app import create_app
 from market import MarketEngine
 from realdata import PriceCache
 
-
 # Keep the synthetic history inside the real cache retention window on every run.
 # Use a single anchor per process so comparisons remain deterministic across midnight.
 FIXTURE_START = date.today() - timedelta(days=430)
