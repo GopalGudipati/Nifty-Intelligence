@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { LightweightPriceChart } from "@/components/charts/LightweightPriceChart";
 import { PriceChart } from "@/components/charts/PriceChart";
 import { Action, Async, Change, DataTable, Page, Section, Segmented, Select, Signal, Stats, Toolbar } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
@@ -31,6 +32,7 @@ function forecastPoints(reference: unknown, target: unknown): number | null {
 export default function Nifty() {
   const [range, setRange] = useState("6M");
   const [type, setType] = useState("candles");
+  const [chartEngine, setChartEngine] = useState("lightweight");
   const [bar, setBar] = useState<Bar | null>(null);
   const quote = useApi("/api/stocks/NIFTY", { every: 10_000 });
   const enginesQ = useApi("/api/nifty/engines");
@@ -78,10 +80,13 @@ export default function Nifty() {
         ]} />
       )}</Async>
       <Section title="Price" description="MarketEngine history (may include simulated or approximate bars); not a verified Upstox live-candle feed." actions={<>
+        <Segmented label="Renderer" options={[["lightweight", "Pro Chart"], ["classic", "Classic"]]} value={chartEngine} onValue={setChartEngine} />
         <Segmented label="Range" options={["1D", "1W", "1M", "6M", "1Y", "5Y"]} value={range} onValue={setRange} />
-        <Segmented label="Chart type" options={[["candles", "Candles"], ["line", "Line"]]} value={type} onValue={setType} />
+        <Segmented label="Chart type" options={[["candles", "Candles"], ["line", "Line"], ["area", "Area"], ["bar", "Bars"]]} value={type} onValue={setType} />
       </>}>
-        <Async q={history} rows={8}>{() => <PriceChart symbol="NIFTY" series={series} type={type} lines={lines} onHover={setBar} />}</Async>
+        <Async q={history} rows={8}>{() => chartEngine === "lightweight"
+          ? <LightweightPriceChart symbol="NIFTY" series={series} type={type} lines={lines} onHover={setBar} />
+          : <PriceChart symbol="NIFTY" series={series} type={type} lines={lines} onHover={setBar} />}</Async>
         <Toolbar className="min-h-5 text-muted-foreground tabular-nums">{bar ? `${bar.date}: open ${money(bar.open, "INR")}, high ${money(bar.high, "INR")}, low ${money(bar.low, "INR")}, close ${money(bar.close, "INR")}` : "Point at the chart to read a day's prices."}</Toolbar>
       </Section>
       <Section title="Forecast" description="Experimental historical-model forecast; inputs may be simulated. Targets and points are fixed to the forecast reference price." actions={

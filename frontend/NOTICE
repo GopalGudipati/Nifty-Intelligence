@@ -1,0 +1,7 @@
+Third-Party Notices
+===================
+
+This project uses TradingView Lightweight Charts (https://github.com/tradingview/lightweight-charts),
+licensed under the Apache License, Version 2.0.
+Lightweight Charts provides visualization only; all market data, indicators, and forecasts
+are supplied independently by NIFTY Intelligence / Upstox.
