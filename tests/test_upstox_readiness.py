@@ -93,6 +93,24 @@ class TestUpstoxReadiness(unittest.TestCase):
             with self.subTest(e=e, o=o, now=now):
                 self.assertEqual(validate_nifty_readiness(s, o, e, now=now)["classification"], "NO_SIGNAL")
 
+    def test_readiness_uses_same_timestamp_normalization_as_feed(self):
+        s = spot()
+        o = options()
+        s["source_ts"] = " " + s["source_ts"] + " "
+        o["source_ts"] = " " + o["source_ts"] + " "
+        result = validate_nifty_readiness(s, o, self.session(), now=NOW)
+        self.assertTrue(result["data_valid"])
+        self.assertEqual(result["skew_seconds"], 5)
+
+    def test_unrepresentable_exchange_timestamp_fails_closed(self):
+        for invalid in ("0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-12:00"):
+            for s, o in ((spot() | {"source_ts": invalid}, options()),
+                         (spot(), options() | {"source_ts": invalid})):
+                with self.subTest(s=s, o=o):
+                    result = validate_nifty_readiness(s, o, self.session(), now=NOW)
+                    self.assertFalse(result["data_valid"])
+                    self.assertEqual(result["classification"], "NO_SIGNAL")
+
     def test_stream_readiness_never_infers_chain_timestamp(self):
         chain = options() | {"source_ts": None, "timestamp_verified": False,
                              "freshness_state": "unavailable", "display_only": True}
@@ -130,3 +148,4 @@ class TestUpstoxReadiness(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
