@@ -319,6 +319,38 @@ class PlaywrightSmokeTests(unittest.TestCase):
         self.page.wait_for_function(
             "caches.has('stock-tracker-ui-data').then((found) => !found)")
 
+    def test_nifty_preview_chart_rejects_invalid_bars_and_switches_renderers(self):
+        context = self.browser.new_context(service_workers="block")
+        self.addCleanup(context.close)
+        self.page = context.new_page()
+        self.page.set_default_timeout(60_000)
+        self.page.on("pageerror", lambda exc: self.errors.append(str(exc)))
+        self.sign_up("nifty_chart_preview")
+        self.page.goto(f"{self.url}/nifty")
+        self.page.get_by_role("button", name="Pro Chart (preview)", exact=True).click()
+        chart = self.page.get_by_role("img", name="NIFTY interactive financial chart")
+        chart.wait_for()
+
+        def malformed_history(route):
+            frame = {"open": 100, "high": 103, "low": 99, "close": 102}
+            route.fulfill(json={"series": [
+                {"date": "2026-12-30", **frame},
+                {"date": "not-a-date", **frame},
+                {"date": "2026-12-29", **frame},
+                {"date": "2026-12-28", "close": 101},
+                {"date": "2026-12-30", **frame},
+            ]})
+
+        self.page.route("**/api/stocks/NIFTY/history?range=1D&format=ohlc&agg=day", malformed_history)
+        self.page.get_by_role("button", name="1D", exact=True).click()
+        self.page.get_by_text("Skipped 4 invalid or duplicate bars.", exact=True).wait_for()
+        self.page.get_by_role("button", name="Line", exact=True).click()
+        self.page.get_by_text("Skipped 3 invalid or duplicate bars.", exact=True).wait_for()
+        self.page.get_by_role("button", name="6M", exact=True).click()
+        self.page.get_by_role("button", name="Classic", exact=True).click()
+        self.page.locator('canvas[aria-label="NIFTY price chart"]').wait_for()
+        self.assertEqual(self.errors, [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -32,7 +32,7 @@ function forecastPoints(reference: unknown, target: unknown): number | null {
 export default function Nifty() {
   const [range, setRange] = useState("6M");
   const [type, setType] = useState("candles");
-  const [chartEngine, setChartEngine] = useState("lightweight");
+  const [chartEngine, setChartEngine] = useState("classic");
   const [bar, setBar] = useState<Bar | null>(null);
   const quote = useApi("/api/stocks/NIFTY", { every: 10_000 });
   const enginesQ = useApi("/api/nifty/engines");
@@ -80,7 +80,7 @@ export default function Nifty() {
         ]} />
       )}</Async>
       <Section title="Price" description="MarketEngine history (may include simulated or approximate bars); not a verified Upstox live-candle feed." actions={<>
-        <Segmented label="Renderer" options={[["lightweight", "Pro Chart"], ["classic", "Classic"]]} value={chartEngine} onValue={setChartEngine} />
+        <Segmented label="Renderer" options={[["lightweight", "Pro Chart (preview)"], ["classic", "Classic"]]} value={chartEngine} onValue={setChartEngine} />
         <Segmented label="Range" options={["1D", "1W", "1M", "6M", "1Y", "5Y"]} value={range} onValue={setRange} />
         <Segmented label="Chart type" options={[["candles", "Candles"], ["line", "Line"], ["area", "Area"], ["bar", "Bars"]]} value={type} onValue={setType} />
       </>}>
