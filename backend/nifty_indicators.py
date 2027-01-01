@@ -1,5 +1,6 @@
 """Unified indicator & strategy engine for charts, alerts, screeners, and backtests (#192)."""
 
+import math
 from collections.abc import Sequence
 
 
@@ -71,8 +72,33 @@ def simulate_trade_with_costs(
     }
 
 
+def _finite_number(value: object, *, allow_zero: bool = False) -> bool:
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value) and (value >= 0 if allow_zero else value > 0))
+
+
+def _valid_ohlc(high: object, low: object, close: object) -> bool:
+    if not all(_finite_number(v) for v in (high, low, close)):
+        return False
+    assert isinstance(high, (int, float)) and isinstance(low, (int, float))
+    assert isinstance(close, (int, float))
+    return low <= close <= high
+
+
+def _valid_price_series(highs: Sequence[float], lows: Sequence[float],
+                        closes: Sequence[float]) -> bool:
+    return len(highs) == len(lows) == len(closes) and all(
+        _valid_ohlc(h, low, c) for h, low, c in zip(highs, lows, closes, strict=True))
+
+
+def _valid_bar(bar: dict) -> bool:
+    return isinstance(bar, dict) and _valid_ohlc(bar.get("high"), bar.get("low"), bar.get("close"))
+
+
 def compute_cpr_pivots(high: float, low: float, close: float) -> dict[str, float]:
     """Compute Central Pivot Range (CPR) and standard floor pivots."""
+    if not _valid_ohlc(high, low, close):
+        raise ValueError("CPR requires finite prices with low <= close <= high")
     pivot = (high + low + close) / 3.0
     bc = (high + low) / 2.0
     tc = (2.0 * pivot) - bc
@@ -96,7 +122,7 @@ def compute_cpr_pivots(high: float, low: float, close: float) -> dict[str, float
 
 def compute_prior_day_levels(prior_session_bars: Sequence[dict]) -> dict[str, float | None]:
     """Compute prior-day high/low/close levels; returns None if empty."""
-    if not prior_session_bars:
+    if not prior_session_bars or not all(_valid_bar(b) for b in prior_session_bars):
         return {"pdh": None, "pdl": None, "pdc": None}
     return {
         "pdh": round(max(float(b["high"]) for b in prior_session_bars), 4),
@@ -110,6 +136,8 @@ def compute_opening_range(session_bars: Sequence[dict], bars_count: int = 3) -> 
     if bars_count <= 0 or len(session_bars) < bars_count:
         return {"orh": None, "orl": None, "width_pts": None}
     window = session_bars[:bars_count]
+    if not all(_valid_bar(b) for b in window):
+        return {"orh": None, "orl": None, "width_pts": None}
     orh = max(float(b["high"]) for b in window)
     orl = min(float(b["low"]) for b in window)
     return {"orh": round(orh, 4), "orl": round(orl, 4), "width_pts": round(orh - orl, 4)}
@@ -117,7 +145,9 @@ def compute_opening_range(session_bars: Sequence[dict], bars_count: int = 3) -> 
 
 def compute_obv(closes: Sequence[float], volumes: Sequence[float]) -> list[float]:
     """Compute cumulative On-Balance Volume."""
-    if len(closes) != len(volumes) or not closes:
+    if (len(closes) != len(volumes) or not closes
+            or not all(_finite_number(v) for v in closes)
+            or not all(_finite_number(v, allow_zero=True) for v in volumes)):
         return []
     out = [0.0]
     for i in range(1, len(closes)):
@@ -132,14 +162,16 @@ def compute_obv(closes: Sequence[float], volumes: Sequence[float]) -> list[float
 
 def compute_anchored_vwap(bars: Sequence[dict], anchor_index: int = 0) -> list[float | None]:
     """Compute Anchored VWAP starting at anchor_index (None prior or zero volume)."""
-    if not bars or anchor_index < 0 or anchor_index >= len(bars):
+    if (not bars or anchor_index < 0 or anchor_index >= len(bars)
+            or not all(_valid_bar(b) and _finite_number(b.get("volume"), allow_zero=True)
+                       for b in bars[anchor_index:])):
         return [None] * len(bars)
     out: list[float | None] = [None] * anchor_index
     cum_pv = 0.0
     cum_vol = 0.0
     for b in bars[anchor_index:]:
         tp = (float(b["high"]) + float(b["low"]) + float(b["close"])) / 3.0
-        vol = float(b.get("volume", 0.0))
+        vol = float(b["volume"])
         cum_pv += tp * vol
         cum_vol += vol
         out.append(round(cum_pv / cum_vol, 4) if cum_vol > 0 else None)
@@ -155,7 +187,8 @@ def compute_supertrend(
 ) -> list[dict | None]:
     """Compute Supertrend (ATR-based trend band) with explicit direction."""
     n = len(closes)
-    if n == 0 or len(highs) != n or len(lows) != n or period <= 0 or n < period:
+    if (period <= 0 or n < period or not _finite_number(multiplier)
+            or not _valid_price_series(highs, lows, closes)):
         return [None] * n
     tr = [highs[0] - lows[0]] + [
         max(highs[i] - lows[i], abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1]))
@@ -192,7 +225,7 @@ def compute_adx(
 ) -> list[float | None]:
     """Compute Wilder Average Directional Index (ADX)."""
     n = len(closes)
-    if n < 2 * period or len(highs) != n or len(lows) != n or period <= 0:
+    if period <= 0 or n < 2 * period or not _valid_price_series(highs, lows, closes):
         return [None] * n
     tr, plus_dm, minus_dm = [], [], []
     for i in range(1, n):
@@ -206,6 +239,7 @@ def compute_adx(
     sm_p = sum(plus_dm[:period])
     sm_m = sum(minus_dm[:period])
     dx_list: list[float] = []
+    adx = 0.0
     out: list[float | None] = [None] * n
 
     for i in range(period - 1, len(tr)):
@@ -221,9 +255,8 @@ def compute_adx(
             adx = sum(dx_list) / period
             out[i + 1] = round(adx, 4)
         elif len(dx_list) > period:
-            prev_adx = out[i]
-            assert prev_adx is not None
-            out[i + 1] = round(((prev_adx * (period - 1)) + dx) / period, 4)
+            adx = ((adx * (period - 1)) + dx) / period
+            out[i + 1] = round(adx, 4)
     return out
 
 
@@ -234,9 +267,15 @@ def compute_ichimoku(
     kijun_period: int = 26,
     senkou_b_period: int = 52,
 ) -> dict[str, float | None]:
-    """Compute latest Ichimoku Tenkan-sen, Kijun-sen, Senkou Span A, and Senkou Span B."""
+    """Latest as-of values; Senkou spans are projected kijun_period bars forward.
+
+    Do not treat them as values plotted at the current bar or look ahead for a forecast.
+    """
     n = len(highs)
-    if n != len(lows) or n < tenkan_period:
+    if (min(tenkan_period, kijun_period, senkou_b_period) <= 0
+            or n != len(lows) or n < tenkan_period
+            or not all(_finite_number(h) and _finite_number(low) and low <= h
+                       for h, low in zip(highs, lows, strict=True))):
         return {"tenkan": None, "kijun": None, "senkou_a": None, "senkou_b": None}
     tenkan = (max(highs[-tenkan_period:]) + min(lows[-tenkan_period:])) / 2.0
     kijun = ((max(highs[-kijun_period:]) + min(lows[-kijun_period:])) / 2.0) if n >= kijun_period else None

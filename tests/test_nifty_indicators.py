@@ -54,7 +54,7 @@ class TestNiftyIndicators(unittest.TestCase):
         self.assertEqual(compute_obv([100.0, 104.0, 103.0], [10, 20, 10]), [0.0, 20.0, 10.0])
         avwap = compute_anchored_vwap(bars, anchor_index=1)
         self.assertIsNone(avwap[0])
-        self.assertIsNotNone(avwap[1])
+        self.assertEqual(avwap, [None, 102.6667, 102.8889])
 
     def test_supertrend_adx_and_ichimoku_golden_fixtures(self):
         n = 60
@@ -62,13 +62,27 @@ class TestNiftyIndicators(unittest.TestCase):
         lows = [100.0 + i - 1.0 for i in range(n)]
         closes = [100.0 + i + 1.0 for i in range(n)]
         st = compute_supertrend(highs, lows, closes, period=5, multiplier=2.0)
-        self.assertEqual(st[-1]["direction"], "UP")
+        self.assertEqual(st[:4], [None] * 4)
+        self.assertEqual(st[-1], {"direction": "UP", "value": 153.5})
         adx = compute_adx(highs, lows, closes, period=5)
-        self.assertIsNotNone(adx[-1])
-        self.assertTrue(0.0 <= adx[-1] <= 100.0)
+        self.assertEqual(adx[:9], [None] * 9)
+        self.assertEqual(adx[9:], [100.0] * 51)
         ichi = compute_ichimoku(highs, lows)
-        self.assertIsNotNone(ichi["tenkan"])
-        self.assertIsNotNone(ichi["senkou_b"])
+        self.assertEqual(ichi, {"tenkan": 155.5, "kijun": 147.0,
+                                "senkou_a": 151.25, "senkou_b": 134.0})
+
+    def test_indicators_reject_invalid_or_missing_data(self):
+        with self.assertRaises(ValueError):
+            compute_cpr_pivots(90.0, 100.0, 95.0)
+        self.assertEqual(compute_obv([10.0, 11.0], [100.0, -10.0]), [])
+        self.assertEqual(compute_obv([10.0, float("nan")], [1, 1]), [])
+        self.assertEqual(compute_anchored_vwap([{"high": 10, "low": 8, "close": 9}]), [None])
+        self.assertEqual(compute_anchored_vwap([{"high": 10, "low": 8, "close": 9, "volume": 0}]), [None])
+        self.assertEqual(compute_supertrend([9], [10], [9], period=1), [None])
+        self.assertEqual(compute_supertrend([10], [8], [9], period=1, multiplier=-1), [None])
+        self.assertEqual(compute_adx([10, 11], [8, 9], [9, float("inf")], period=1), [None, None])
+        self.assertTrue(all(v is None for v in compute_ichimoku([10], [8], tenkan_period=0).values()))
+
 
 
 if __name__ == "__main__":
