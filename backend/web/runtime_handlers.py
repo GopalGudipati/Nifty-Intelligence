@@ -1897,7 +1897,7 @@ def register_runtime_handlers(app, ctx):
 
             now_ist = datetime.now(IST)
             end_d = (now_ist.date() - timedelta(days=1)).isoformat()
-            start_d = (now_ist.date() - timedelta(days=365)).isoformat()
+            start_d = (now_ist.date() - timedelta(days=300)).isoformat()
             res = forecast_from_authorized_history(
                 ctx.store, current_user_id(), NIFTY_SPOT_INSTRUMENT, 'day', start_d, end_d, now=now_ist
             )
