@@ -65,7 +65,7 @@ export default function Nifty() {
   const chainUrl = `/api/indices/NIFTY/options/chain?${qs({ provider: "upstox", expiry })}`;
   const chainQ = useApi(chainUrl);
   const chain = chainQ.data?.chain ?? {};
-  const upstoxSpot = chainQ.isError ? null : chainSpot(chain);
+  const chainDisplayedSpot = chainQ.isError ? null : chainSpot(chain);
   const streamObservation = upstoxStream.data?.observations?.["NSE_INDEX|Nifty 50"];
   const streamAge = (Math.max(clock, upstoxStream.dataUpdatedAt) - Date.parse(streamObservation?.source_ts ?? "")) / 1000;
   const streamPrice = !upstoxStream.isError && upstoxStream.data?.connected === true
@@ -104,9 +104,11 @@ export default function Nifty() {
             return <Stats items={[
               ["REST quote (display only)", money(valid ? positiveFinite(u.price) : null, "INR"), <Badge variant="warning">Exchange freshness unverified</Badge>],
               ["REST quote timestamp", valid ? (u.timestamp ?? "Unavailable") : "Unavailable"],
+              ["Change from prior close", valid && typeof u.change_pct === "number" && Number.isFinite(u.change_pct) ? pct(u.change_pct) : "Unavailable"],
               ["Open", money(valid ? positiveFinite(u.ohlc?.open) : null, "INR")],
               ["Day high", money(valid ? positiveFinite(u.ohlc?.high) : null, "INR")],
               ["Day low", money(valid ? positiveFinite(u.ohlc?.low) : null, "INR")],
+              ["Close (as reported)", money(valid ? positiveFinite(u.ohlc?.close) : null, "INR")],
             ]} />;
           }}</Async>
         </Section>
@@ -207,7 +209,7 @@ export default function Nifty() {
         <Async q={chainQ} rows={6}>{() => <>
           {chainQ.isError && <p className="text-sm text-destructive">Chain refresh failed; the displayed response may be outdated.</p>}
           <Stats items={[
-            ["Upstox option-chain snapshot", money(upstoxSpot, "INR"), <Badge variant="warning">Display only</Badge>],
+            ["Upstox option-chain snapshot", money(chainDisplayedSpot, "INR"), <Badge variant="warning">Display only</Badge>],
             ["Response received (not exchange time)", typeof chain.fetched_at === "string" ? chain.fetched_at : "—"],
           ]} />
           <p className="text-sm text-muted-foreground">Exchange timestamp unavailable; freshness is unverified. Refresh manually. This snapshot is not used for chart candles or forecast targets.</p>

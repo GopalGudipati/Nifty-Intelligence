@@ -89,6 +89,24 @@ class TestBrokerProviders(unittest.TestCase):
             fetch_quote("zerodha", "RELIANCE", {}, currency="INR",
                         transport=dhan_t)
 
+    def test_upstox_quote_change_pct_uses_reported_net_change(self):
+        key = "NSE_INDEX|Nifty 50"
+        for change, expected in ((200.0, 0.8), (-200.0, -0.7874015748),
+                                 (None, None), (True, None), (float("nan"), None),
+                                 (25200.0, None)):
+            with self.subTest(change=change):
+                def transport(method, url, **kwargs):
+                    return 200, {"status": "success", "data": {
+                        "NSE_INDEX:Nifty 50": {"instrument_token": key,
+                                             "last_price": 25200.0,
+                                             "net_change": change,
+                                             "ohlc": {"close": 25150.0}}}}
+                quote = fetch_quote("upstox", key, {"access_token": "t"}, transport=transport)
+                if expected is None:
+                    self.assertIsNone(quote["change_pct"])
+                else:
+                    self.assertAlmostEqual(quote["change_pct"], expected)
+
     def test_upstox_oauth_helpers(self):
         url = upstox_authorization_url("client", "https://app/callback", "state")
         self.assertIn("client_id=client", url)

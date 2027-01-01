@@ -323,10 +323,13 @@ class PlaywrightSmokeTests(unittest.TestCase):
         self.page.route("**/api/brokers/upstox/stream", stream_response)
         self.page.route("**/api/broker-quote?**", lambda route: route.fulfill(json={
             "configured": True, "provider": "upstox", "instrument_key": "NSE_INDEX|Nifty 50",
-            "price": 25300.0, "ohlc": {"open": 25200.0, "high": 25400.0, "low": 25100.0},
+            "price": 25300.0, "change_pct": 0.8,
+            "ohlc": {"open": 25200.0, "high": 25400.0, "low": 25100.0, "close": 25099.2},
         }))
         self.page.goto(f"{self.url}/nifty")
         self.page.get_by_text("REST quote (display only)", exact=True).wait_for()
+        self.page.get_by_text("Change from prior close", exact=True).wait_for()
+        self.page.get_by_text("Close (as reported)", exact=True).wait_for()
         self.page.get_by_text("Fresh NIFTY observation unavailable", exact=True).wait_for()
         self.page.get_by_role("button", name="Start stream", exact=True).click()
         self.page.get_by_role("button", name="Stop stream", exact=True).wait_for()
