@@ -36,6 +36,8 @@ def normalize_official_event(raw: dict) -> dict:
     event_id, category, entity, source = (raw.get(name) for name in ("event_id", "category", "entity", "source"))
     if not all(isinstance(value, str) and value.strip() for value in (event_id, category, entity, source)):
         raise EventValidationError("event_id, category, entity and source required")
+    assert isinstance(event_id, str) and isinstance(category, str)
+    assert isinstance(entity, str) and isinstance(source, str)
     category = category.upper()
     if category not in ALLOWED_CATEGORIES or source not in OFFICIAL_SOURCES[category]:
         raise EventValidationError("unsupported official category/source")
