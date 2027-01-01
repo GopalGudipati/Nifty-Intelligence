@@ -1881,7 +1881,8 @@ def register_runtime_handlers(app, ctx):
                        provenance=quote_provenance(quote))
 
     def api_prediction(symbol):
-        if not ctx.market.has(symbol.upper()):
+        sym = symbol.upper()
+        if not ctx.market.has(sym):
             return (jsonify(error='Unknown symbol'), 404)
         try:
             horizon = int(request.args.get('horizon', 30))
@@ -1889,8 +1890,20 @@ def register_runtime_handlers(app, ctx):
             horizon = None
         if horizon not in HORIZONS:
             return (jsonify(error=f'horizon must be one of {list(HORIZONS)}'), 400)
+        if request.args.get('source', '').lower() == 'upstox' and sym == 'NIFTY':
+            from backend.nifty_feed import NIFTY_SPOT_INSTRUMENT
+            from backend.nifty_workflow import IST
+            from backend.upstox_history import forecast_from_authorized_history
+
+            now_ist = datetime.now(IST)
+            end_d = (now_ist.date() - timedelta(days=1)).isoformat()
+            start_d = (now_ist.date() - timedelta(days=365)).isoformat()
+            res = forecast_from_authorized_history(
+                ctx.store, current_user_id(), NIFTY_SPOT_INSTRUMENT, 'day', start_d, end_d, now=now_ist
+            )
+            return jsonify(symbol=sym, selected_horizon_days=horizon, **res)
         try:
-            payload = get_prediction(symbol.upper(), fresh=request.args.get('refresh') == '1')
+            payload = get_prediction(sym, fresh=request.args.get('refresh') == '1')
         except ValueError as exc:
             return (jsonify(error=str(exc)), 422)
         payload = {**payload, 'selected_horizon_days': horizon, 'selected_signal': payload['signals'][str(horizon)]}
