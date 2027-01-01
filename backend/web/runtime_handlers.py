@@ -4242,7 +4242,6 @@ def register_runtime_handlers(app, ctx):
             predict_next_session_close,
             predict_premarket_gap,
         )
-        from backend.nifty_feed import NIFTY_SPOT_INSTRUMENT
         from backend.nifty_logic import NiftySignals
         from backend.nifty_validation import evaluate_walkforward_ab
         from backend.nifty_workflow import IST
@@ -4252,17 +4251,9 @@ def register_runtime_handlers(app, ctx):
         regime_filter = request.args.get('regime', 'all')
         version_filter = request.args.get('version', ENGINE_RESPONSE_VERSION)
         now_ist = datetime.now(IST)
-        today_str = now_ist.date().isoformat()
-        start_str = (now_ist.date() - timedelta(days=30)).isoformat()
-        daily_bars = ctx.store.load_upstox_history(uid, NIFTY_SPOT_INSTRUMENT, 'day', start_str, today_str)
-
-        # Engine A & B require live stream observations; Engine C can use user's verified EOD bars.
+        # No verified complete input bundle or matched outcome set is wired yet.
+        # Cache presence alone never authorizes real engine signals.
         sig = NiftySignals(0.0, 0.0, 0.0, 50.0, 0.0, data_valid=False)
-        eod_spot = float(daily_bars[-1]['close']) if daily_bars else None
-        eod_trend = (
-            2 if len(daily_bars) >= 2 and float(daily_bars[-1]['close']) > float(daily_bars[-2]['close'])
-            else (-2 if len(daily_bars) >= 2 and float(daily_bars[-1]['close']) < float(daily_bars[-2]['close']) else 0)
-        )
         engines = [
             predict_premarket_gap(
                 origin_ist=now_ist, prev_close=None, preopen_indicative=None,
@@ -4274,10 +4265,10 @@ def register_runtime_handlers(app, ctx):
             ),
             predict_next_session_close(
                 origin_ist=now_ist,
-                spot_price=eod_spot,
-                daily_volatility_pct=0.8,
-                trend_score=eod_trend,
-                freshness='eod' if eod_spot is not None else 'unavailable',
+                spot_price=None,
+                daily_volatility_pct=None,
+                trend_score=0,
+                freshness='unavailable',
                 now=now_ist,
             ),
         ]
@@ -4288,9 +4279,13 @@ def register_runtime_handlers(app, ctx):
             fc_rows = conn.execute(
                 'SELECT source FROM nifty_engine_forecasts WHERE user_id = ?', (uid,)
             ).fetchall()
-        real_c = sum(1 for r in fc_rows if str(r['source']).lower() not in ('simulated', 'research_only'))
-        sim_c = sum(1 for r in fc_rows if str(r['source']).lower() == 'simulated')
-        res_c = sum(1 for r in fc_rows if str(r['source']).lower() == 'research_only')
+        sources = [str(r['source'] or '').lower() for r in fc_rows]
+        # An arbitrary source label (even "upstox") is not proof of verified
+        # observations or a matched outcome. Explicitly separate non-real rows.
+        sim_c = sources.count('simulated')
+        res_c = sources.count('research_only')
+        replay_c = sources.count('replay')
+        unknown_c = len(sources) - sim_c - res_c - replay_c
 
         ledger = evaluate_walkforward_ab(
             engine='NIFTY_ENGINES',
@@ -4307,7 +4302,8 @@ def register_runtime_handlers(app, ctx):
             orders_allowed=False,
             filters={'horizon': horizon_filter, 'regime': regime_filter, 'version': version_filter},
             engines=engines,
-            source_counts={'real': real_c, 'simulated': sim_c, 'research_only': res_c},
+            source_counts={'real': 0, 'simulated': sim_c, 'research_only': res_c,
+                           'replay': replay_c, 'unverified': unknown_c},
             ledger=ledger,
         )
 
@@ -4318,6 +4314,7 @@ def register_runtime_handlers(app, ctx):
             REQUIRED_TIMEFRAMES,
             build_timeframe_coverage,
         )
+        from backend.nifty_cache_view import completed_cache_bars
         from backend.nifty_feed import NIFTY_SPOT_INSTRUMENT
         from backend.nifty_workflow import IST
 
@@ -4328,22 +4325,25 @@ def register_runtime_handlers(app, ctx):
         counts = {}
         for tf in REQUIRED_TIMEFRAMES:
             bars = ctx.store.load_upstox_history(uid, NIFTY_SPOT_INSTRUMENT, tf, start_str, today_str)
-            if bars:
-                counts[tf] = (len(bars), len(bars))
+            observed = len(completed_cache_bars(bars, timeframe=tf, origin=now_ist))
+            # The expected calendar/grid denominator has not been verified.
+            # Never equate the number of observed bars with expected coverage.
+            counts[tf] = (observed, 0)
         coverage = build_timeframe_coverage(counts)
-        reports = ctx.store.load_nifty_quality_reports(uid, NIFTY_SPOT_INSTRUMENT, limit=1)
-        latest = reports[0] if reports else None
+        has_observed = any(num for num, _ in counts.values())
         return jsonify(
             contract_version=QUALITY_CONTRACT_VERSION,
             origin=now_ist.isoformat(),
-            status=latest['status'] if latest else ('eligible' if counts else 'unavailable'),
-            forecast_allowed=bool(latest['forecast_allowed']) if latest else False,
+            status='blocked' if has_observed else 'unavailable',
+            forecast_allowed=False,
             coverage=coverage,
-            component_reasons=latest['component_reasons'] if latest else ([] if counts else ['no_eligible_bars_at_origin']),
+            component_reasons=['verified_calendar_and_expected_grid_required']
+            + ([] if has_observed else ['no_eligible_bars_at_origin']),
         )
 
     @app.get('/api/nifty/research-ux')
     def api_nifty_research_ux():
+        from backend.nifty_cache_view import completed_cache_bars
         from backend.nifty_feed import NIFTY_SPOT_INSTRUMENT
         from backend.nifty_replay import replay_session
         from backend.nifty_workflow import IST, MODEL_VERSION
@@ -4352,22 +4352,18 @@ def register_runtime_handlers(app, ctx):
         now_ist = datetime.now(IST)
         today_str = now_ist.date().isoformat()
         bars_5m = ctx.store.load_upstox_history(uid, NIFTY_SPOT_INSTRUMENT, '5minute', today_str, today_str)
+        bars_5m = completed_cache_bars(bars_5m, timeframe='5minute', origin=now_ist)
         if bars_5m:
-            replay_bars = [
-                {
-                    'close_ts': b['candle_start'],
-                    'received_at': b['received_at'],
-                    'open': b['open'],
-                    'close': b['close'],
-                }
-                for b in bars_5m
-            ]
-            replay_data = replay_session(session_date=today_str, candles=replay_bars, step_minutes=15)
+            # Options are required but no eligible snapshot is connected, so
+            # replay exposes known-bar coverage and must abstain at every origin.
+            replay_data = replay_session(session_date=today_str, candles=bars_5m,
+                                         derivatives=[], step_minutes=15)
             replay_out = {
                 'status': replay_data['status'],
                 'is_live_evidence': False,
                 'label': 'Historical Replay (Research Only)',
-                'steps': replay_data['steps'][:10],
+                'steps': [step for step in replay_data['steps']
+                          if datetime.fromisoformat(step['origin_ts']) <= now_ist][:10],
             }
         else:
             replay_out = {
@@ -4377,12 +4373,6 @@ def register_runtime_handlers(app, ctx):
                 'steps': [],
             }
 
-        with ctx.store._connect() as conn:
-            exp_row = conn.execute(
-                'SELECT decision, champion_version, challenger_version, matched_origins '
-                'FROM nifty_experiment_registry ORDER BY created_at DESC LIMIT 1'
-            ).fetchone() if False else None
-        _ = exp_row
         return jsonify(
             version=MODEL_VERSION,
             experimental=True,

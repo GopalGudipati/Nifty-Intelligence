@@ -301,7 +301,7 @@ def predict_next_session_close(
     *,
     origin_ist: datetime,
     spot_price: float | None,
-    daily_volatility_pct: float,
+    daily_volatility_pct: float | None,
     trend_score: int,
     holidays: set[str] | None = None,
     freshness: str = "eod",
@@ -311,7 +311,8 @@ def predict_next_session_close(
 ) -> dict:
     """Engine C: Next trading session close direction & candidate 80% interval."""
     dt = _require_tz_ist(origin_ist, now=now)
-    vol = _require_finite(daily_volatility_pct, label="daily_volatility_pct", positive=True)
+    vol = (_require_finite(daily_volatility_pct, label="daily_volatility_pct", positive=True)
+           if daily_volatility_pct is not None else None)
     if spot_price is not None:
         _require_finite(spot_price, label="spot_price", positive=True)
     fresh_ok = _validate_freshness(
@@ -319,7 +320,7 @@ def predict_next_session_close(
     )
     target_dt = _next_trading_day(dt, holidays or set())
 
-    if not fresh_ok or spot_price is None:
+    if not fresh_ok or spot_price is None or vol is None:
         return _common_envelope(
             engine="ENGINE_C_NEXT_SESSION",
             horizon="next_close",
@@ -329,10 +330,10 @@ def predict_next_session_close(
             probs=None,
             low=None,
             high=None,
-            invalidation_rule="ABSTAIN: missing, stale, or non-live spot_price",
+            invalidation_rule="ABSTAIN: missing or stale spot price or unavailable verified volatility",
             freshness=freshness,
             supporting=[],
-            contradictory=["missing, stale, or invalid spot_price"],
+            contradictory=["missing, stale, or invalid spot price or volatility"],
         )
 
     half_80 = round(spot_price * max(0.004, (vol / 100.0) * 1.28), 2)
