@@ -290,6 +290,49 @@ class PlaywrightSmokeTests(unittest.TestCase):
         self.page.get_by_role("heading", name="Index options", exact=True).wait_for()
         self.assertEqual(self.errors, [])
 
+    def test_nifty_stream_controls_and_quote_provenance(self):
+        context = self.browser.new_context(service_workers="block")
+        self.addCleanup(context.close)
+        self.page = context.new_page()
+        self.page.set_default_timeout(60_000)
+        self.page.on("pageerror", lambda exc: self.errors.append(str(exc)))
+        self.sign_up("nifty_stream")
+        calls = []
+        running = False
+
+        def stream_response(route):
+            nonlocal running
+            method = route.request.method
+            calls.append(method)
+            if method == "POST":
+                self.assertEqual(route.request.post_data_json, {"symbols": ["NSE_INDEX|Nifty 50"]})
+                running = True
+                route.fulfill(json={"started": True})
+            elif method == "DELETE":
+                running = False
+                route.fulfill(json={"stopped": True})
+            else:
+                # A connected stream for another symbol must not be shown as NIFTY live.
+                route.fulfill(json={"running": running, "connected": running,
+                                    "observations": {"OTHER": {"price": 999, "freshness_state": "live"}}})
+
+        self.page.route("**/api/brokers/upstox/status", lambda route: route.fulfill(json={"connected": True}))
+        self.page.route("**/api/brokers/upstox/stream", stream_response)
+        self.page.route("**/api/broker-quote?**", lambda route: route.fulfill(json={
+            "configured": True, "provider": "upstox", "instrument_key": "NSE_INDEX|Nifty 50",
+            "price": 25300.0, "ohlc": {"open": 25200.0, "high": 25400.0, "low": 25100.0},
+        }))
+        self.page.goto(f"{self.url}/nifty")
+        self.page.get_by_text("REST quote (display only)", exact=True).wait_for()
+        self.page.get_by_text("Fresh NIFTY observation unavailable", exact=True).wait_for()
+        self.page.get_by_role("button", name="Start stream", exact=True).click()
+        self.page.get_by_role("button", name="Stop stream", exact=True).click()
+        self.page.get_by_role("button", name="Start stream", exact=True).wait_for()
+        self.assertIn("POST", calls)
+        self.assertIn("DELETE", calls)
+        self.assertEqual(self.page.get_by_text("Fresh exchange tick · display only", exact=True).count(), 0)
+        self.assertEqual(self.errors, [])
+
     def test_add_and_remove_holding(self):
         self.sign_up("money_user")
         self.page.goto(f"{self.url}/portfolio")

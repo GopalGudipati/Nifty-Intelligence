@@ -33,9 +33,9 @@ export default function Nifty() {
   const [type, setType] = useState("candles");
   const [bar, setBar] = useState<Bar | null>(null);
   const quote = useApi("/api/stocks/NIFTY", { every: 10_000 });
-  const upstoxStatus = useApi("/api/brokers/upstox/status");
-  const upstoxConnected = Boolean(upstoxStatus.data?.connected);
-  const upstoxQuote = useApi(upstoxConnected ? "/api/broker-quote?provider=upstox&symbol=NIFTY" : null, { every: 5_000 });
+  const upstoxStatus = useApi("/api/brokers/upstox/status", { every: 30_000 });
+  const upstoxConnected = !upstoxStatus.isError && upstoxStatus.data?.connected === true;
+  const upstoxQuote = useApi(upstoxConnected ? "/api/broker-quote?provider=upstox&symbol=NIFTY" : null, { every: 30_000 });
   const upstoxStream = useApi(upstoxConnected ? "/api/brokers/upstox/stream" : null, { every: 5_000 });
   const enginesQ = useApi("/api/nifty/engines");
   const history = useApi(`/api/stocks/NIFTY/history?range=${range}&format=ohlc&agg=day`);
@@ -58,7 +58,14 @@ export default function Nifty() {
   const chainUrl = `/api/indices/NIFTY/options/chain?${qs({ provider: "upstox", expiry })}`;
   const chainQ = useApi(chainUrl);
   const chain = chainQ.data?.chain ?? {};
-  const upstoxSpot = upstoxQuote.isError ? (chainQ.isError ? null : chainSpot(chain)) : (positiveFinite(upstoxQuote.data?.price) ?? (chainQ.isError ? null : chainSpot(chain)));
+  const upstoxSpot = chainQ.isError ? null : chainSpot(chain);
+  const streamObservation = upstoxStream.data?.observations?.["NSE_INDEX|Nifty 50"];
+  const streamAge = (Date.now() - Date.parse(streamObservation?.source_ts ?? "")) / 1000;
+  const streamPrice = !upstoxStream.isError && upstoxStream.data?.connected === true
+    && streamObservation?.instrument === "NSE_INDEX|Nifty 50" && streamObservation?.source === "upstox"
+    && streamObservation?.is_simulated === false && streamObservation?.freshness_state === "live"
+    && streamAge >= 0 && streamAge <= 15 ? positiveFinite(streamObservation.price) : null;
+
   const chainRows = useMemo(() => {
     const map = new Map<number, Json>();
     for (const c of chain.calls ?? []) map.set(c.strike, { strike: c.strike, call: c, put: {} });
@@ -76,20 +83,25 @@ export default function Nifty() {
       <Button asChild variant="outline"><Link to="/indices/options?name=NIFTY">Option chain</Link></Button>
     </>}>
       {upstoxConnected && (
-        <Section title="Live Upstox Spot (NIFTY 50)" description="Direct authenticated Upstox quote & WebSocket stream status." actions={<>
-          {upstoxStream.data?.running
-            ? <Action run={async () => { await api.post("/api/brokers/upstox/stream/stop", {}); await queryClient.invalidateQueries({ queryKey: ["/api/brokers/upstox/stream"] }); return "Stream stopped."; }}>Stop stream</Action>
-            : <Action run={async () => { await api.post("/api/brokers/upstox/stream/start", { symbols: ["NSE_INDEX|Nifty 50"] }); await queryClient.invalidateQueries({ queryKey: ["/api/brokers/upstox/stream"] }); return "Stream started."; }}>Start stream</Action>}
+        <Section title="Upstox spot (NIFTY 50)" description="Read-only quotes; REST snapshots are not verified live observations. Stream data is separate from the simulated history and option chain." actions={<>
+          {!upstoxStream.isError && upstoxStream.data && (upstoxStream.data.running
+            ? <Action run={async () => { await api.del("/api/brokers/upstox/stream"); await queryClient.invalidateQueries({ queryKey: ["/api/brokers/upstox/stream"] }); return "Stream stopped."; }}>Stop stream</Action>
+            : <Action run={async () => { await api.post("/api/brokers/upstox/stream", { symbols: ["NSE_INDEX|Nifty 50"] }); await queryClient.invalidateQueries({ queryKey: ["/api/brokers/upstox/stream"] }); return "Stream start requested."; }}>Start stream</Action>)}
         </>}>
-          <Async q={upstoxQuote} rows={2}>{(u) => (
-            <Stats items={[
-              ["Upstox Spot", money(u.price, "INR"), <Change value={u.change_pct} />],
-              ["Open", money(u.open, "INR")],
-              ["Day high", money(u.high, "INR")],
-              ["Day low", money(u.low, "INR")],
-              ["Source", "Upstox API", <Badge variant="up">{upstoxStream.data?.running ? (upstoxStream.data?.stale ? "Stream stale" : "Stream live") : "REST live"}</Badge>],
-            ]} />
-          )}</Async>
+          <Stats items={[
+            ["NIFTY stream observation", money(streamPrice, "INR"), <Badge variant={streamPrice === null ? "warning" : "secondary"}>{streamPrice === null ? "Fresh NIFTY observation unavailable" : "Fresh exchange tick · display only"}</Badge>],
+            ["Stream observation time", streamObservation?.source_ts ?? "Unavailable"],
+          ]} />
+          <Async q={upstoxQuote} rows={2}>{(u) => {
+            const valid = u.configured === true && u.provider === "upstox" && u.instrument_key === "NSE_INDEX|Nifty 50";
+            return <Stats items={[
+              ["REST quote (display only)", money(valid ? positiveFinite(u.price) : null, "INR"), <Badge variant="warning">Exchange freshness unverified</Badge>],
+              ["REST quote timestamp", valid ? (u.timestamp ?? "Unavailable") : "Unavailable"],
+              ["Open", money(valid ? positiveFinite(u.ohlc?.open) : null, "INR")],
+              ["Day high", money(valid ? positiveFinite(u.ohlc?.high) : null, "INR")],
+              ["Day low", money(valid ? positiveFinite(u.ohlc?.low) : null, "INR")],
+            ]} />;
+          }}</Async>
         </Section>
       )}
       <Async q={quote} rows={2}>{(d) => (
