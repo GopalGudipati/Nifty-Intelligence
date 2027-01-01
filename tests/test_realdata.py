@@ -18,7 +18,7 @@ FIXTURE_START = date.today() - timedelta(days=430)
 def fake_rows(start_price, n=400):
     rng = random.Random(7)
     rows, price = [], start_price
-    start = FIXTURE_START
+    start = date.today() - timedelta(days=n + 10)
     for i in range(n):
         price *= math.exp(rng.gauss(0.0003, 0.015))
         rows.append({
