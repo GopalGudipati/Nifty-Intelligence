@@ -13,3 +13,5 @@ Related to #328.
   - `compute_adx` (Wilder ADX)
   - `compute_ichimoku` (Tenkan, Kijun, Senkou A/B)
 - Added golden fixture tests in `tests/test_nifty_indicators.py`.
+
+Invalid or missing OHLC/volume is rejected instead of imputed. Ichimoku Senkou spans are as-of values projected kijun_period bars forward, not the values plotted at the same bar. Exact local golden values are research-only pending finance review and shared integration.
