@@ -24,7 +24,10 @@ def _parse_iso_utc(ts_value: str, field_name: str) -> datetime:
         raise NiftyFeedError(f"{field_name} must be a valid ISO-8601 timestamp") from exc
     if dt.utcoffset() is None:
         raise NiftyFeedError(f"{field_name} must include a timezone")
-    return dt.astimezone(UTC)
+    try:
+        return dt.astimezone(UTC)
+    except (OverflowError, ValueError) as exc:
+        raise NiftyFeedError(f"{field_name} is outside the representable UTC range") from exc
 
 
 def validate_nifty_observation(
