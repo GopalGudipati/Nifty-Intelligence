@@ -3,8 +3,8 @@
 import tempfile
 import unittest
 from datetime import datetime
-from unittest.mock import patch
 from pathlib import Path
+from unittest.mock import patch
 
 from backend.app_runtime import create_app
 from backend.db import Store

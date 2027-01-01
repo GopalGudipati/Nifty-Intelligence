@@ -4309,12 +4309,12 @@ def register_runtime_handlers(app, ctx):
 
     @app.get('/api/nifty/data-quality')
     def api_nifty_data_quality():
+        from backend.nifty_cache_view import completed_cache_bars
         from backend.nifty_data_quality import (
             QUALITY_CONTRACT_VERSION,
             REQUIRED_TIMEFRAMES,
             build_timeframe_coverage,
         )
-        from backend.nifty_cache_view import completed_cache_bars
         from backend.nifty_feed import NIFTY_SPOT_INSTRUMENT
         from backend.nifty_workflow import IST
 
