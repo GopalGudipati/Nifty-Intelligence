@@ -1,6 +1,8 @@
-# NIFTY Phase 4 User-Scoped Real Ledger Integration (`#329`)
+# NIFTY Phase 4 research-only ledger integration (#329)
 
-Related to #329.
+Related to #329 and #326.
 
-## Summary
-- Wired `/api/nifty/engines`, `/api/nifty/data-quality`, and `/api/nifty/research-ux` in `backend/web/runtime_handlers.py` to `current_user_id()`-scoped `Store` history, quality reports, and engine forecasts (replacing static empty responses while preserving `NO_SIGNAL`, `BLOCKED`, `experimental=True`, `calibrated=False`, `orders_allowed=False`).
+- User-scoped completed, received Upstox cache bars provide observation counts, not verified coverage. The expected grid/calendar is not certified, so the denominator and ratio remain unavailable and forecast_allowed stays false.
+- Engine A/B/C abstain until their required verified input bundles exist. Missing volatility is not replaced with a constant. Source labels and replay/simulated data never count as verified real accuracy. Matched outcomes and A/B evidence remain BLOCKED.
+- Research replay uses true candle ends and receipt cutoffs; missing derivatives force abstention, future steps are excluded. No orders, calibrated forecasts or model promotion.
+- Full live integration, calendar/entitlement evidence and origins-matched validation remain outstanding; keep #329 open.
