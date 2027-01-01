@@ -76,7 +76,7 @@ class TestNiftyVerifiedObservations(unittest.TestCase):
             self.assertFalse(data["data_valid"])
             self.assertEqual(data["classification"], "NO_SIGNAL")
 
-            deriv = client.get("/api/brokers/upstox/derivatives/snapshot?expiry=2027-01-05&origin=2027-01-01T10:00:00+05:30")
+            deriv = client.get("/api/brokers/upstox/derivatives/snapshot?expiry=2027-01-05&origin=2027-01-01T04:30:00Z")
             self.assertEqual(deriv.status_code, 200)
             self.assertEqual(deriv.get_json()["status"], "unavailable")
 
