@@ -2,17 +2,23 @@ import math
 import random
 import tempfile
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from unittest.mock import patch
 
 from app import create_app
 from market import MarketEngine
 from realdata import PriceCache
 
 
+# Keep the synthetic history inside the real cache retention window on every run.
+# Use a single anchor per process so comparisons remain deterministic across midnight.
+FIXTURE_START = date.today() - timedelta(days=430)
+
+
 def fake_rows(start_price, n=400):
     rng = random.Random(7)
     rows, price = [], start_price
-    start = date(2024, 1, 1)
+    start = FIXTURE_START
     for i in range(n):
         price *= math.exp(rng.gauss(0.0003, 0.015))
         rows.append({
@@ -235,6 +241,19 @@ class TestPriceCache(unittest.TestCase):
         self.assertTrue(self.cache.is_stale("MSFT"))  # never fetched
         self.assertEqual(self.cache.count_symbols(), 1)
 
+    def test_retains_exact_cutoff_but_prunes_older_rows(self):
+        now = datetime(2027, 1, 1, 12)
+        cutoff = now.date() - timedelta(days=365 * 3)
+        rows = fake_rows(200.0, n=3)
+        for row, offset in zip(rows, (-1, 0, 1)):
+            row["date"] = (cutoff + timedelta(days=offset)).isoformat()
+        with patch("backend.realdata.datetime", wraps=datetime) as clock:
+            clock.now.return_value = now
+            self.cache.save_all({"AAPL": rows})
+        loaded = self.cache.load_all(min_rows=1)
+        self.assertEqual([row["date"] for row in loaded["AAPL"]],
+                         [cutoff.isoformat(), (cutoff + timedelta(days=1)).isoformat()])
+
     def test_fresh_cache_skips_network_at_startup(self):
         self.cache.save_all({"AAPL": fake_rows(200.0)})
         calls = []
@@ -294,3 +313,4 @@ class TestPriceCache(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
