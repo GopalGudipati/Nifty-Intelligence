@@ -63,3 +63,33 @@ class TestNiftyDailyHealthReport(unittest.TestCase):
             self.assertEqual(u1_rep["counts"]["simulated"], 1)
             self.assertEqual(u1_rep["counts"]["real"], 0)
             self.assertEqual(u2_rep["status"], "UNAVAILABLE")
+
+
+    def test_report_uses_persisted_owner_and_does_not_certify_source_labels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = str(Path(tmp) / "daily.db")
+            store = Store(db_path)
+            for owner, source in [(1, "upstox"), (2, "simulated")]:
+                store.save_nifty_engine_forecast(
+                    owner, "same-id", {
+                        "engine": "ENGINE_B_INTRADAY", "horizon": "30m",
+                        "origin_ts": "2026-12-30T04:30:00+00:00",
+                        "target_ts": "2026-12-30T10:30:00+05:30",
+                        "classification": "NO_SIGNAL",
+                    }, source=source,
+                )
+            now = datetime(2026, 12, 30, 15, 40, tzinfo=IST)
+            report = generate_post_market_health_report(db_path, ist_date="2026-12-30", user_id=1, now_ist=now)
+            self.assertEqual(report["counts"]["unverified"], 1)
+            self.assertEqual(report["counts"]["real"], 0)
+            self.assertFalse(report["health"]["live_data_eligible"])
+            self.assertIsNone(report["digest"]["correct_directional"])
+            no_owner = generate_post_market_health_report(db_path, ist_date="2026-12-30", now_ist=now)
+            self.assertEqual(no_owner["counts"]["total_snapshots"], 0)
+            queue = JobQueue(store, workers=0)
+            register_nifty_daily_report_job(queue, db_path)
+            # Payload owner 2 must never override persisted job owner 1.
+            job = queue.enqueue(1, "nifty_daily_health_report", {"ist_date": "2026-12-30", "user_id": 2})
+            self.assertEqual(job["status"], "done")
+            self.assertEqual(job["result"]["counts"]["unverified"], 1)
+            self.assertEqual(job["result"]["counts"]["simulated"], 0)
