@@ -95,7 +95,7 @@ class TestBrokerProviders(unittest.TestCase):
                                  (None, None), (True, None), (float("nan"), None),
                                  (25200.0, None)):
             with self.subTest(change=change):
-                def transport(method, url, **kwargs):
+                def transport(method, url, change=change, **kwargs):
                     return 200, {"status": "success", "data": {
                         "NSE_INDEX:Nifty 50": {"instrument_token": key,
                                              "last_price": 25200.0,
