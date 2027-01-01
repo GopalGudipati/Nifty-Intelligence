@@ -11,7 +11,7 @@ from backend.engines import ENGINE_RESPONSE_VERSION, predict_intraday_horizon
 from backend.nifty_logic import NiftySignals
 from backend.nifty_workflow import IST
 
-REPLAY_VERSION = "nifty-replay-v1"
+REPLAY_VERSION = "nifty-replay-v2"
 
 
 class ReplayError(BrokerInputError):
@@ -19,7 +19,10 @@ class ReplayError(BrokerInputError):
 
 
 def _parse_ist(ts: str) -> datetime:
-    parsed = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
+    try:
+        parsed = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ReplayError("replay: invalid timestamp") from exc
     if parsed.utcoffset() is None:
         raise ReplayError("replay: timestamp must include timezone")
     return parsed.astimezone(IST)
@@ -35,7 +38,12 @@ def replay_session(
     is_holiday: bool = False,
     data_label: str = "real_historical_replay",
 ) -> dict:
-    """Replay a historical session sequentially with strict origin-cutoff isolation."""
+    """Audit point-in-time coverage; only explicitly simulated inputs can use demo signals.
+
+    An OHLC cache alone is not a verified historical feature store. In particular,
+    missing RSI, ATR and derivative lineage must never be replaced by demo inputs
+    under a real-historical label.
+    """
     if step_minutes not in (5, 15):
         raise ReplayError("replay: step_minutes must be 5 or 15")
     if data_label not in ("real_historical_replay", "simulated_replay"):
@@ -52,6 +60,7 @@ def replay_session(
             "session_date": session_date,
             "data_label": data_label,
             "is_live_evidence": False,
+            "is_evaluation_evidence": False,
             "status": "NO_SIGNAL",
             "reason": "trading_holiday",
             "steps": [],
@@ -63,29 +72,52 @@ def replay_session(
 
     cursor = start + timedelta(minutes=step_minutes)
     while cursor < end:
-        known_bars = []
+        # Normalize exchange close times before sorting/deduplicating; a UTC
+        # representation and an IST representation can identify the same bar.
+        # Only receipts visible at this origin can affect its result.
+        by_close: dict[datetime, dict] = {}
+        has_revision = False
         for bar in candles:
             close_dt = _parse_ist(str(bar["close_ts"]))
             recv_dt = _parse_ist(str(bar["received_at"]))
-            if close_dt <= cursor and recv_dt <= cursor:
-                known_bars.append(bar)
-        known_bars.sort(key=lambda b: str(b["close_ts"]))
+            if not start < close_dt <= recv_dt <= cursor:
+                continue
+            previous = by_close.get(close_dt)
+            if previous is not None:
+                if (previous["open"], previous["close"]) != (bar["open"], bar["close"]):
+                    has_revision = True
+                continue
+            by_close[close_dt] = bar
+        known_times = sorted(by_close)
+        known_bars = [by_close[ts] for ts in known_times]
 
-        # Check for intraday gap between consecutive known bars
-        has_gap = False
-        for prev, curr in zip(known_bars, known_bars[1:]):
-            gap = (_parse_ist(str(curr["close_ts"])) - _parse_ist(str(prev["close_ts"]))).total_seconds()
-            if gap > step_minutes * 60:
-                has_gap = True
-                break
+        # An absent leading/intermediate/trailing bar must not be mistaken for
+        # a contiguous current session. Finer bars may feed a coarser origin grid.
+        max_gap = timedelta(minutes=step_minutes)
+        has_gap = bool(known_times) and (
+            known_times[0] - start > max_gap
+            or any(curr - prev > max_gap for prev, curr in zip(known_times, known_times[1:]))
+            or cursor - known_times[-1] >= max_gap
+        )
 
         known_derivs = [
             d for d in (derivatives or [])
             if _parse_ist(str(d["available_at"])) <= cursor
         ]
 
-        if not known_bars or has_gap or (derivatives is not None and not known_derivs):
-            reason = "intraday_gap" if has_gap else ("partial_options_missing" if not known_derivs and derivatives is not None else "missing_bars_at_origin")
+        reason = None
+        if has_revision:
+            reason = "conflicting_bar_revisions"
+        elif has_gap:
+            reason = "intraday_gap"
+        elif not known_derivs and derivatives is not None:
+            reason = "partial_options_missing"
+        elif not known_bars:
+            reason = "missing_bars_at_origin"
+        elif data_label == "real_historical_replay":
+            reason = "verified_point_in_time_features_required"
+
+        if reason is not None:
             steps.append({
                 "origin_ts": cursor.isoformat(),
                 "classification": "NO_SIGNAL",
@@ -113,6 +145,7 @@ def replay_session(
                 "classification": pred["classification"],
                 "target_ts": pred["target_ts"],
                 "range": pred["range"],
+                "feature_basis": "simulated_demo_only",
                 "known_bar_count": len(known_bars),
                 "known_deriv_count": len(known_derivs),
             })
@@ -124,6 +157,7 @@ def replay_session(
         "session_date": session_date,
         "data_label": data_label,
         "is_live_evidence": False,
+        "is_evaluation_evidence": False,
         "status": "completed",
         "step_count": len(steps),
         "steps": steps,
@@ -132,3 +166,4 @@ def replay_session(
         json.dumps(out, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
     return out
+
