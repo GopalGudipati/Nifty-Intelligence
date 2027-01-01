@@ -1,6 +1,9 @@
+import tempfile
 import unittest
 from datetime import UTC, datetime
+from pathlib import Path
 
+from backend.app_runtime import create_app
 from backend.nifty_derivatives import capture_verified_spot_and_options
 from backend.nifty_feed import NIFTY_SPOT_INSTRUMENT
 
@@ -62,6 +65,20 @@ class TestNiftyVerifiedObservations(unittest.TestCase):
         res2 = capture_verified_spot_and_options(self._valid_spot(), opt2, now=now)
         self.assertFalse(res2["ok"])
         self.assertEqual(res2["status"], "NO_SIGNAL")
+
+    def test_runtime_readiness_and_derivatives_routes_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = create_app(db_path=str(Path(tmp) / "obs.db"), start_live=False, auth_required=False)
+            client = app.test_client()
+            resp = client.post("/api/brokers/upstox/stream/readiness", json={})
+            self.assertEqual(resp.status_code, 200)
+            data = resp.get_json()
+            self.assertFalse(data["data_valid"])
+            self.assertEqual(data["classification"], "NO_SIGNAL")
+
+            deriv = client.get("/api/brokers/upstox/derivatives?expiry=2027-01-05&origin=2027-01-01T10:00:00+05:30")
+            self.assertEqual(deriv.status_code, 200)
+            self.assertEqual(deriv.get_json()["status"], "unavailable")
 
 
 if __name__ == "__main__":
