@@ -1,6 +1,7 @@
-# NIFTY Phase 6 Daily Report Provenance & Tenant Scoping (`#331`)
+# NIFTY Phase 6 daily report provenance and tenant scoping (#331)
 
-Related to #331.
+Related to #331 and #302.
 
-## Summary
-- Updated `backend/nifty_jobs.py` (`generate_post_market_health_report`) so source classification requires explicit `source` provenance (`upstox`/`upstox_live`/`real` vs `simulated` vs `replay` vs `unverified`) instead of guessing `real` from `idempotency_key` prefixes, and supports `user_id` tenant scoping on `nifty_engine_forecasts`.
+- The queue passes the persisted job owner explicitly to the daily report handler, not a caller-selected payload user_id. Existing two-argument handlers retain their contract. Ownerless reports do not query unscoped legacy records.
+- Report counts use the owner's timezone-normalized IST origins. Simulated/replay and otherwise unverified rows remain separate; source names including "upstox" do not certify actual data. Real accuracy and live eligibility stay blocked until verified provenance and matched outcomes are available.
+- Existing holiday and post-close scheduling guards remain. Research-only report; no model changes, orders, or accuracy claims from unverified records.
