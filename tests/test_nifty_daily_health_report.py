@@ -38,3 +38,28 @@ class TestNiftyDailyHealthReport(unittest.TestCase):
             job = jq.enqueue(1, "nifty_daily_health_report", {"ist_date": "2026-12-27"})
             self.assertEqual(job["status"], "done")
             self.assertEqual(job["result"]["status"], "NO_REPORT_NON_TRADING_DAY")
+
+            # Tenant isolation + explicit provenance (never guess real from ID prefix)
+            store.save_nifty_engine_forecast(
+                1,
+                "k-sim",
+                {
+                    "engine": "ENGINE_B_INTRADAY",
+                    "horizon": "30m",
+                    "origin_ts": "2026-12-30T10:00:00+05:30",
+                    "target_ts": "2026-12-30T10:30:00+05:30",
+                    "classification": "NO_SIGNAL",
+                },
+                source="simulated",
+            )
+            u1_rep = generate_post_market_health_report(
+                db_path, ist_date="2026-12-30", user_id=1,
+                now_ist=datetime(2026, 12, 30, 15, 40, tzinfo=IST),
+            )
+            u2_rep = generate_post_market_health_report(
+                db_path, ist_date="2026-12-30", user_id=2,
+                now_ist=datetime(2026, 12, 30, 15, 40, tzinfo=IST),
+            )
+            self.assertEqual(u1_rep["counts"]["simulated"], 1)
+            self.assertEqual(u1_rep["counts"]["real"], 0)
+            self.assertEqual(u2_rep["status"], "UNAVAILABLE")

@@ -56,6 +56,7 @@ def generate_post_market_health_report(
     db_path: str,
     *,
     ist_date: str,
+    user_id: int | None = None,
     now_ist: datetime | None = None,
     is_holiday: bool = False,
     schedule_after_hm: tuple[int, int] = (15, 35),
@@ -91,20 +92,28 @@ def generate_post_market_health_report(
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     try:
-        rows = conn.execute(
-            "SELECT classification, idempotency_key FROM nifty_prediction_snapshots WHERE origin_ts LIKE ?",
-            (f"{ist_date}%",),
-        ).fetchall()
+        if user_id is not None:
+            rows = conn.execute(
+                "SELECT classification, source FROM nifty_engine_forecasts "
+                "WHERE user_id = ? AND origin_ts LIKE ?",
+                (user_id, f"{ist_date}%"),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT classification, NULL AS source FROM nifty_prediction_snapshots WHERE origin_ts LIKE ?",
+                (f"{ist_date}%",),
+            ).fetchall()
     finally:
         conn.close()
 
     no_signal = sum(1 for r in rows if r["classification"] == "NO_SIGNAL")
-    sim_count = sum(1 for r in rows if str(r["idempotency_key"]).startswith("sim:"))
-    replay_count = sum(1 for r in rows if str(r["idempotency_key"]).startswith("replay:"))
-    real_count = len(rows) - sim_count - replay_count
+    real_count = sum(1 for r in rows if str(r["source"] or "").lower() in ("upstox", "upstox_live", "real"))
+    sim_count = sum(1 for r in rows if str(r["source"] or "").lower() == "simulated")
+    replay_count = sum(1 for r in rows if str(r["source"] or "").lower() == "replay")
+    unverified_count = len(rows) - real_count - sim_count - replay_count
 
     return {
-        "report_version": "nifty-daily-health-v1",
+        "report_version": "nifty-daily-health-v2",
         "ist_date": ist_date,
         "status": "READY" if rows else "UNAVAILABLE",
         "research_only": True,
@@ -116,6 +125,7 @@ def generate_post_market_health_report(
             "real": real_count,
             "simulated": sim_count,
             "replay": replay_count,
+            "unverified": unverified_count,
         },
         "health": {
             "live_data_eligible": real_count > 0 and reconnect_incidents == 0,
@@ -133,6 +143,7 @@ def register_nifty_daily_report_job(job_queue, db_path: str) -> None:
         res = generate_post_market_health_report(
             db_path,
             ist_date=str(payload["ist_date"]),
+            user_id=payload.get("user_id"),
             is_holiday=bool(payload.get("is_holiday", False)),
             reconnect_incidents=int(payload.get("reconnect_incidents", 0)),
             latency_p95_ms=payload.get("latency_p95_ms"),
