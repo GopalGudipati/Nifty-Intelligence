@@ -13,6 +13,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime, timedelta
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FRONTEND = os.path.join(ROOT, "frontend")
@@ -288,6 +289,64 @@ class PlaywrightSmokeTests(unittest.TestCase):
         self.assertEqual(self.page.get_by_text("Live Upstox Ticks", exact=False).count(), 0)
         self.page.locator("#main").get_by_role("link", name="Option chain", exact=True).click()
         self.page.get_by_role("heading", name="Index options", exact=True).wait_for()
+        self.assertEqual(self.errors, [])
+
+    def test_nifty_stream_controls_and_quote_provenance(self):
+        context = self.browser.new_context(service_workers="block")
+        self.addCleanup(context.close)
+        self.page = context.new_page()
+        self.page.set_default_timeout(60_000)
+        self.page.on("pageerror", lambda exc: self.errors.append(str(exc)))
+        self.sign_up("nifty_stream")
+        calls = []
+        running = False
+        observation = {}
+
+        def stream_response(route):
+            nonlocal running
+            method = route.request.method
+            calls.append(method)
+            if method == "POST":
+                self.assertEqual(route.request.post_data_json, {"symbols": ["NSE_INDEX|Nifty 50"]})
+                running = True
+                route.fulfill(json={"started": True})
+            elif method == "DELETE":
+                running = False
+                route.fulfill(json={"stopped": True})
+            else:
+                # A connected stream for another symbol must not be shown as NIFTY live.
+                route.fulfill(json={"running": running, "connected": running,
+                                    "observations": {"OTHER": {"price": 999, "freshness_state": "live"},
+                                                     **observation}})
+
+        self.page.route("**/api/brokers/upstox/status", lambda route: route.fulfill(json={"connected": True}))
+        self.page.route("**/api/brokers/upstox/stream", stream_response)
+        self.page.route("**/api/broker-quote?**", lambda route: route.fulfill(json={
+            "configured": True, "provider": "upstox", "instrument_key": "NSE_INDEX|Nifty 50",
+            "price": 25300.0, "change_pct": 0.8,
+            "ohlc": {"open": 25200.0, "high": 25400.0, "low": 25100.0, "close": 25099.2},
+        }))
+        self.page.goto(f"{self.url}/nifty")
+        self.page.get_by_text("REST quote (display only)", exact=True).wait_for()
+        self.page.get_by_text("Change from prior close", exact=True).wait_for()
+        self.page.get_by_text("Close (as reported)", exact=True).wait_for()
+        self.page.get_by_text("Fresh NIFTY observation unavailable", exact=True).wait_for()
+        self.page.get_by_role("button", name="Start stream", exact=True).click()
+        self.page.get_by_role("button", name="Stop stream", exact=True).wait_for()
+        self.page.get_by_text("Fresh NIFTY observation unavailable", exact=True).wait_for()
+        key = "NSE_INDEX|Nifty 50"
+        observation[key] = {
+            "instrument": key, "source": "upstox", "price": 25301.0,
+            "source_ts": datetime.now(UTC).isoformat(), "freshness_state": "live", "is_simulated": False,
+        }
+        self.page.get_by_text("Fresh exchange tick · display only", exact=True).wait_for()
+        observation[key]["source_ts"] = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+        self.page.get_by_text("Fresh NIFTY observation unavailable", exact=True).wait_for()
+        self.page.get_by_role("button", name="Stop stream", exact=True).click()
+        self.page.get_by_role("button", name="Start stream", exact=True).wait_for()
+        self.assertIn("POST", calls)
+        self.assertIn("DELETE", calls)
+        self.assertEqual(self.page.get_by_text("Fresh exchange tick · display only", exact=True).count(), 0)
         self.assertEqual(self.errors, [])
 
     def test_add_and_remove_holding(self):
