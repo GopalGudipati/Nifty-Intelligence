@@ -100,3 +100,39 @@ export function downloadJson(data: unknown, filename: string) {
   a.click();
   URL.revokeObjectURL(url);
 }
+
+export interface NiftyEngineOutput {
+  version: string;
+  engine: string;
+  horizon: string;
+  origin_ts: string;
+  target_ts: string;
+  classification: string;
+  probabilities: Record<string, number> | null;
+  range: { low: number | null; high: number | null; units: string };
+  supporting_evidence: string[];
+  contradictory_evidence: string[];
+  invalidation_rule: string;
+  freshness: string;
+  experimental: boolean;
+  calibrated: boolean;
+  orders_allowed?: boolean;
+}
+
+export interface NiftyEnginesResponse {
+  version: string;
+  experimental: boolean;
+  calibrated: boolean;
+  orders_allowed: boolean;
+  filters: { horizon: string; regime: string; version: string };
+  engines: NiftyEngineOutput[];
+  source_counts: { real: number; simulated: number; research_only: number };
+  ledger: {
+    decision: "SHIP" | "REJECT" | "BLOCKED";
+    reason?: string;
+    shadow_only: boolean;
+    production_enabled: boolean;
+    baseline: Record<string, number | string | null>;
+    candidate: Record<string, number | string | null>;
+  };
+}

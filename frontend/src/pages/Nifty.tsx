@@ -4,7 +4,7 @@ import { PriceChart } from "@/components/charts/PriceChart";
 import { Action, Async, Change, DataTable, Page, Section, Segmented, Select, Signal, Stats, Toolbar } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { api, qs, queryClient, useApi, type Json } from "@/lib/api";
+import { api, qs, queryClient, useApi, type Json, type NiftyEngineOutput } from "@/lib/api";
 import { smaValues } from "@/lib/charts/indicators";
 import type { Bar } from "@/lib/charts/engine";
 import { money, pct, signed } from "@/lib/format";
@@ -33,6 +33,7 @@ export default function Nifty() {
   const [type, setType] = useState("candles");
   const [bar, setBar] = useState<Bar | null>(null);
   const quote = useApi("/api/stocks/NIFTY", { every: 10_000 });
+  const enginesQ = useApi("/api/nifty/engines");
   const history = useApi(`/api/stocks/NIFTY/history?range=${range}&format=ohlc&agg=day`);
   const [predData, setPredData] = useState<Json | null>(null);
   const [predLoading, setPredLoading] = useState(false);
@@ -62,6 +63,7 @@ export default function Nifty() {
   }, [chain]);
   const expiries: string[] = chain.expiries ?? (chain.expiry ? [chain.expiry] : []);
   const breadth = useApi("/api/market-breadth?market=IN");
+  const researchQ = useApi("/api/nifty/research-ux");
   const series: Bar[] = history.data?.series ?? NONE;
   const lines = useMemo(() => [{ values: smaValues(series.map((p) => p.close), 50), color: "#388bfd", label: "SMA50" }], [series]);
   return (
@@ -104,10 +106,59 @@ export default function Nifty() {
       <Section title="Intraday & Pre-Market Engines" description="Experimental engines (Pre-market gap, 15m/30m/60m intraday, Next-session close). Read-only paper mode." actions={
         <Button asChild variant="outline"><Link to="/accuracy">Accuracy ledger</Link></Button>
       }>
-        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground mb-3">
           <Badge variant="warning">Experimental · Uncalibrated</Badge>
           <span>Engine A (Pre-market 8:45–9:15) · Engine B (15m / 30m / 60m) · Engine C (Next close)</span>
         </div>
+        <Async q={enginesQ} rows={3}>{(d) => (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {(d.engines as NiftyEngineOutput[]).map((e: NiftyEngineOutput) => (
+              <div key={`${e.engine}-${e.horizon}`} className="rounded-lg border p-3 text-sm space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium">{e.engine}</span>
+                  <Badge variant={e.classification === "NO_SIGNAL" ? "secondary" : "outline"}>{e.classification}</Badge>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Horizon: {e.horizon} · Freshness: {e.freshness} · {e.calibrated ? "Calibrated" : "Uncalibrated"} · {e.version}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Origin: {e.origin_ts} → Target: {e.target_ts}
+                </p>
+                {e.probabilities && (
+                  <p className="text-xs tabular-nums">
+                    Probabilities: B {(e.probabilities.BULLISH * 100).toFixed(0)}% / S {(e.probabilities.SIDEWAYS * 100).toFixed(0)}% / R {(e.probabilities.BEARISH * 100).toFixed(0)}%
+                  </p>
+                )}
+                {e.range.low != null && e.range.high != null && (
+                  <p className="text-xs tabular-nums">Interval: {money(e.range.low, "INR")} – {money(e.range.high, "INR")}</p>
+                )}
+                <p className="text-xs text-muted-foreground">Invalidation: {e.invalidation_rule}</p>
+                {e.supporting_evidence.length > 0 && <p className="text-xs text-muted-foreground">Supporting: {e.supporting_evidence.join("; ")}</p>}
+                {e.contradictory_evidence.length > 0 && <p className="text-xs text-muted-foreground">Opposing: {e.contradictory_evidence.join("; ")}</p>}
+              </div>
+            ))}
+          </div>
+        )}</Async>
+        <Async q={researchQ} rows={2}>{(d) => (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-muted-foreground">
+            <div className="rounded-lg border p-3 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-foreground">Explanation ({d.explanation?.classification ?? "NO_SIGNAL"})</span>
+                <Badge variant="secondary">{d.explanation?.regime ?? "UNCLEAR"}</Badge>
+              </div>
+              <p>Uncertainty: {d.explanation?.uncertainty_reason ?? "NO_DATA_UNAVAILABLE"} · Version: {d.version}</p>
+              <p>Invalidation: {d.explanation?.invalidation_rule ?? "—"}</p>
+            </div>
+            <div className="rounded-lg border p-3 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-foreground">Replay &amp; Champion-Challenger</span>
+                <Badge variant="warning">{d.champion_challenger?.status ?? "BLOCKED"}</Badge>
+              </div>
+              <p>{d.replay?.label ?? "Historical Replay (Research Only)"}: {d.replay?.status ?? "unavailable"}</p>
+              <p>Matched origins: {d.champion_challenger?.matched_origins ?? 0} · Baseline delta: {d.champion_challenger?.baseline_delta_pts ?? "—"}</p>
+            </div>
+          </div>
+        )}</Async>
       </Section>
       <Section title="NIFTY 50 Option Chain (Upstox)" actions={<>
         {expiries.length > 0 && <Select aria-label="Expiry" className="w-36" options={expiries} value={chain.expiry} onValue={setExpiry} />}

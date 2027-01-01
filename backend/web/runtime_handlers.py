@@ -4234,6 +4234,119 @@ def register_runtime_handlers(app, ctx):
     def api_indices():
         return jsonify(indices=cached_indices(), options_indices=sorted(INDEX_OPTIONS), fetched_at=datetime.fromtimestamp(_index_cache['at']).isoformat() if _index_cache['at'] else None)
 
+    @app.get('/api/nifty/engines')
+    def api_nifty_engines():
+        from backend.engines import (
+            ENGINE_RESPONSE_VERSION,
+            predict_intraday_horizon,
+            predict_next_session_close,
+            predict_premarket_gap,
+        )
+        from backend.nifty_logic import NiftySignals
+        from backend.nifty_validation import compute_walkforward_metrics
+        from backend.nifty_workflow import IST
+
+        horizon_filter = request.args.get('horizon', 'all')
+        regime_filter = request.args.get('regime', 'all')
+        version_filter = request.args.get('version', ENGINE_RESPONSE_VERSION)
+        now_ist = datetime.now(IST)
+        # Never invent live prices/signals when live Upstox stream is unavailable.
+        sig = NiftySignals(0.0, 0.0, 0.0, 50.0, 0.0, data_valid=False)
+        engines = [
+            predict_premarket_gap(
+                origin_ist=now_ist, prev_close=None, preopen_indicative=None,
+                freshness='unavailable',
+            ),
+            predict_intraday_horizon(
+                origin_ist=now_ist, horizon='30m', signals=sig,
+                freshness='unavailable',
+            ),
+            predict_next_session_close(
+                origin_ist=now_ist, spot_price=None, daily_volatility_pct=0.8,
+                trend_score=0, freshness='unavailable',
+            ),
+        ]
+        # On NO_SIGNAL abstention, never expose fabricated probabilities.
+        for eng in engines:
+            if eng['classification'] == 'NO_SIGNAL':
+                eng['probabilities'] = None
+        if horizon_filter and horizon_filter != 'all':
+            engines = [e for e in engines if e['horizon'] == horizon_filter]
+        empty_metrics = compute_walkforward_metrics([])
+        ledger = {
+            'decision': 'BLOCKED',
+            'reason': 'insufficient authorized samples (0 < 40)',
+            'shadow_only': True,
+            'production_enabled': False,
+            'baseline': empty_metrics,
+            'candidate': empty_metrics,
+        }
+        return jsonify(
+            version=ENGINE_RESPONSE_VERSION,
+            experimental=True,
+            calibrated=False,
+            orders_allowed=False,
+            filters={'horizon': horizon_filter, 'regime': regime_filter, 'version': version_filter},
+            engines=engines,
+            source_counts={'real': 0, 'simulated': 0, 'research_only': 0},
+            ledger=ledger,
+        )
+
+    @app.get('/api/nifty/data-quality')
+    def api_nifty_data_quality():
+        from backend.nifty_data_quality import QUALITY_CONTRACT_VERSION, build_timeframe_coverage
+        from backend.nifty_workflow import IST
+
+        now_ist = datetime.now(IST)
+        coverage = build_timeframe_coverage({})
+        return jsonify(
+            contract_version=QUALITY_CONTRACT_VERSION,
+            origin=now_ist.isoformat(),
+            status='unavailable',
+            forecast_allowed=False,
+            coverage=coverage,
+            component_reasons=['no_eligible_bars_at_origin'],
+        )
+
+    @app.get('/api/nifty/research-ux')
+    def api_nifty_research_ux():
+        from backend.nifty_workflow import IST, MODEL_VERSION
+
+        now_ist = datetime.now(IST)
+        return jsonify(
+            version=MODEL_VERSION,
+            experimental=True,
+            calibrated=False,
+            orders_allowed=False,
+            explanation={
+                'source': 'upstox_live_required',
+                'origin_ts': now_ist.isoformat(),
+                'regime': 'UNCLEAR',
+                'classification': 'NO_SIGNAL',
+                'probabilities': None,
+                'uncertainty_reason': 'NO_DATA_UNAVAILABLE',
+                'supporting_evidence': [],
+                'contradictory_evidence': ['live Upstox observations unavailable'],
+                'invalidation_rule': 'ABSTAIN until verified live observations arrive',
+            },
+            replay={
+                'status': 'unavailable',
+                'is_live_evidence': False,
+                'label': 'Historical Replay (Research Only)',
+                'steps': [],
+            },
+            champion_challenger={
+                'status': 'BLOCKED',
+                'champion_version': MODEL_VERSION,
+                'challenger_version': 'phase4-exp-v2',
+                'matched_origins': 0,
+                'baseline_delta_pts': None,
+                'abstention_rate': None,
+                'interval_coverage': None,
+                'scope': 'real_vs_simulated_separated',
+            },
+        )
+
     @app.get('/api/i18n')
     def api_i18n():
         settings = ctx.store.settings(current_user_id())
