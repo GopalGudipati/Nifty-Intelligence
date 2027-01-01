@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { PriceChart } from "@/components/charts/PriceChart";
 import { Action, Async, Change, DataTable, Page, Section, Segmented, Select, Signal, Stats, Toolbar } from "@/components/shared";
@@ -35,6 +35,13 @@ export default function Nifty() {
   const quote = useApi("/api/stocks/NIFTY", { every: 10_000 });
   const upstoxStatus = useApi("/api/brokers/upstox/status", { every: 30_000 });
   const upstoxConnected = !upstoxStatus.isError && upstoxStatus.data?.connected === true;
+  const [clock, setClock] = useState(Date.now);
+  useEffect(() => {
+    if (!upstoxConnected) return;
+    setClock(Date.now());
+    const tick = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(tick);
+  }, [upstoxConnected]);
   const upstoxQuote = useApi(upstoxConnected ? "/api/broker-quote?provider=upstox&symbol=NIFTY" : null, { every: 30_000 });
   const upstoxStream = useApi(upstoxConnected ? "/api/brokers/upstox/stream" : null, { every: 5_000 });
   const enginesQ = useApi("/api/nifty/engines");
@@ -60,7 +67,7 @@ export default function Nifty() {
   const chain = chainQ.data?.chain ?? {};
   const upstoxSpot = chainQ.isError ? null : chainSpot(chain);
   const streamObservation = upstoxStream.data?.observations?.["NSE_INDEX|Nifty 50"];
-  const streamAge = (Date.now() - Date.parse(streamObservation?.source_ts ?? "")) / 1000;
+  const streamAge = (Math.max(clock, upstoxStream.dataUpdatedAt) - Date.parse(streamObservation?.source_ts ?? "")) / 1000;
   const streamPrice = !upstoxStream.isError && upstoxStream.data?.connected === true
     && streamObservation?.instrument === "NSE_INDEX|Nifty 50" && streamObservation?.source === "upstox"
     && streamObservation?.is_simulated === false && streamObservation?.freshness_state === "live"

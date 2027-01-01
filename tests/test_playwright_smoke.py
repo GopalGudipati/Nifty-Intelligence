@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import UTC, datetime, timedelta
 import urllib.error
 import urllib.request
 
@@ -299,6 +300,7 @@ class PlaywrightSmokeTests(unittest.TestCase):
         self.sign_up("nifty_stream")
         calls = []
         running = False
+        observation = {}
 
         def stream_response(route):
             nonlocal running
@@ -314,7 +316,8 @@ class PlaywrightSmokeTests(unittest.TestCase):
             else:
                 # A connected stream for another symbol must not be shown as NIFTY live.
                 route.fulfill(json={"running": running, "connected": running,
-                                    "observations": {"OTHER": {"price": 999, "freshness_state": "live"}}})
+                                    "observations": {"OTHER": {"price": 999, "freshness_state": "live"},
+                                                     **observation}})
 
         self.page.route("**/api/brokers/upstox/status", lambda route: route.fulfill(json={"connected": True}))
         self.page.route("**/api/brokers/upstox/stream", stream_response)
@@ -326,6 +329,16 @@ class PlaywrightSmokeTests(unittest.TestCase):
         self.page.get_by_text("REST quote (display only)", exact=True).wait_for()
         self.page.get_by_text("Fresh NIFTY observation unavailable", exact=True).wait_for()
         self.page.get_by_role("button", name="Start stream", exact=True).click()
+        self.page.get_by_role("button", name="Stop stream", exact=True).wait_for()
+        self.page.get_by_text("Fresh NIFTY observation unavailable", exact=True).wait_for()
+        key = "NSE_INDEX|Nifty 50"
+        observation[key] = {
+            "instrument": key, "source": "upstox", "price": 25301.0,
+            "source_ts": datetime.now(UTC).isoformat(), "freshness_state": "live", "is_simulated": False,
+        }
+        self.page.get_by_text("Fresh exchange tick · display only", exact=True).wait_for()
+        observation[key]["source_ts"] = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+        self.page.get_by_text("Fresh NIFTY observation unavailable", exact=True).wait_for()
         self.page.get_by_role("button", name="Stop stream", exact=True).click()
         self.page.get_by_role("button", name="Start stream", exact=True).wait_for()
         self.assertIn("POST", calls)
