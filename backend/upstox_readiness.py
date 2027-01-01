@@ -9,6 +9,7 @@ from backend.nifty_candles import IST
 from backend.nifty_feed import (
     DEFAULT_MAX_STALE_SECONDS,
     NIFTY_SPOT_INSTRUMENT,
+    _parse_iso_utc,
     validate_nifty_live_inputs,
 )
 
@@ -111,7 +112,8 @@ def validate_nifty_readiness(spot: dict, options: dict, session: dict, *, now: d
     result = validate_nifty_live_inputs(spot, options, now=now)
     if not result["data_valid"]:
         return result
-    if any(not start <= datetime.fromisoformat(value["source_ts"]) < end for value in (spot, options)):
+    # Reuse the feed parser so session checks use the same normalized UTC values.
+    if any(not start <= _parse_iso_utc(value["source_ts"], "source_ts") < end for value in (spot, options)):
         return _blocked("market observations are outside the verified session")
     return result
 
