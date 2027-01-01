@@ -123,6 +123,10 @@ export function LightweightPriceChart({ symbol, series, type, lines = [], height
     });
     ro.observe(el);
 
+    for (const c of el.querySelectorAll("canvas")) {
+      c.setAttribute("aria-hidden", "true");
+    }
+
     return () => {
       ro.disconnect();
       chart.remove();
@@ -181,6 +185,7 @@ export function LightweightPriceChart({ symbol, series, type, lines = [], height
   return (
     <div
       ref={containerRef}
+      role="img"
       aria-label={`${symbol} interactive financial chart`}
       className="w-full rounded-md"
       style={{ height }}
