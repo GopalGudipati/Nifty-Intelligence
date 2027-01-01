@@ -12,7 +12,7 @@ from realdata import PriceCache
 def fake_rows(start_price, n=400):
     rng = random.Random(7)
     rows, price = [], start_price
-    start = date(2024, 1, 1)
+    start = date.today() - timedelta(days=n + 10)
     for i in range(n):
         price *= math.exp(rng.gauss(0.0003, 0.015))
         rows.append({
