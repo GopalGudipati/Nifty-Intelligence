@@ -329,15 +329,29 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
             creds = broker_creds(uid, "upstox")
             keys = list(dict.fromkeys(resolve_upstox_key(x, creds) for x in symbols))
             stop_stream(uid)
-            from backend.feed import backoff_delay
-            from backend.upstox_live import LiveObservations
+            from backend.upstox_live import BoundedReconnectController, LiveObservations, reconnect_http_status
 
             live = LiveObservations(keys)
             max_retries = max(0, min(10, int(os.environ.get("STOCK_FEED_MAX_RETRIES", "10"))))
+            reconnect = BoundedReconnectController(max_attempts=max_retries)
+            retry_generation = reconnect.start_generation()
+            row = store.broker_cred(uid, "upstox")
+            expires = ((row or {}).get("extra") or {}).get("expires_at")
+            try:
+                expiry_ts = datetime.fromisoformat(expires) if expires is not None else None
+            except (TypeError, ValueError):
+                return jsonify(error="Upstox reconnect required"), 401
+            if expiry_ts is not None and (expiry_ts.utcoffset() is None or expiry_ts <= datetime.now(UTC)):
+                return jsonify(error="Upstox reconnect required"), 401
+
+            def credentials_valid():
+                return expiry_ts is None or datetime.now(UTC) < expiry_ts
+
             state = {"symbols": keys, "connected": False, "running": True,
                      "last_message_at": None, "last_error": None, "latest": {},
                      "live": live, "generation": 0, "attempts": 0,
-                     "backoff_s": 0.0, "reconnecting": False}
+                     "backoff_s": 0.0, "reconnecting": False, "reconcile_pending": False,
+                     "last_reconcile": None, "retry_status": None, "coverage_by_interval": {}}
 
             def active(generation):
                 return (stream_states.get(uid) is state and state["running"]
@@ -345,6 +359,8 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
 
             def invalidate():
                 state["connected"] = False
+                state["reconcile_pending"] = True
+                state["coverage_by_interval"] = {}
                 state["generation"] = live.reset()
 
             def make_stream():
@@ -353,6 +369,12 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
 
                 def on_message(payload):
                     if not active(generation):
+                        return
+                    if not credentials_valid():
+                        state["running"] = False
+                        state["last_error"] = "Upstox reconnect required"
+                        reconnect.cancel("credential_expired")
+                        invalidate()
                         return
                     received = datetime.now(UTC)
                     state["connected"] = True
@@ -365,8 +387,9 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                         publish_event({"type": "upstox_quote", "provider": "upstox",
                                        "data": state["latest"]}, user_id=uid)
 
-                def on_error(_error):
+                def on_error(error):
                     if active(generation):
+                        state["retry_status"] = reconnect_http_status(error)
                         state["last_error"] = "Upstox stream interrupted; reconnecting"
                         invalidate()
 
@@ -382,10 +405,17 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
             def run_stream():
                 attempts = 0
                 while stream_states.get(uid) is state and state["running"]:
+                    if not credentials_valid():
+                        reconnect.cancel("credential_expired")
+                        state["running"] = False
+                        state["last_error"] = "Upstox reconnect required"
+                        break
+                    state["retry_status"] = None
                     current_stream = state["stream"]
                     try:
                         current_stream.start(keys)
-                    except Exception:  # background provider boundary
+                    except Exception as exc:  # background provider boundary
+                        state["retry_status"] = state["retry_status"] or reconnect_http_status(exc)
                         state["last_error"] = "Upstox stream interrupted; reconnecting"
                     finally:
                         # SDK connect is blocking. Treat even a silent return as
@@ -400,12 +430,16 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                         break
                     attempts += 1
                     state["attempts"] = attempts
-                    if attempts > max_retries:
+                    delay = reconnect.next_delay(
+                        retry_generation, http_status=state["retry_status"],
+                        jitter_seconds=secrets.randbelow(2001) / 1000,
+                    )
+                    if delay is None:
                         state["reconnecting"] = False
                         state["running"] = False
-                        state["last_error"] = "Upstox stream retry limit reached; reconnect manually"
+                        state["last_error"] = ("Upstox reconnect required" if state["retry_status"] in (401, 403)
+                                               else "Upstox stream retry limit reached; reconnect manually")
                         break
-                    delay = backoff_delay(attempts)
                     state["backoff_s"] = round(delay, 3)
                     state["reconnecting"] = True
                     deadline = time.monotonic() + delay
@@ -432,6 +466,12 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                            nifty_readiness={"data_valid": False, "classification": "NO_SIGNAL",
                                             "reason": "Upstox stream not running"})
         projected = state["live"].snapshot(now=datetime.now(UTC), connected=state["connected"])
+        if state.get("reconcile_pending"):
+            projected["market_data_stale"] = True
+            projected["nifty_readiness"] = {
+                "data_valid": False, "classification": "NO_SIGNAL",
+                "reason": "Upstox reconnect coverage unverified",
+            }
         return jsonify(running=state["running"], connected=state["connected"],
                        symbols=state["symbols"],
                        last_message_at=state["last_message_at"],
@@ -440,37 +480,60 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                        reconnecting=bool(state.get("reconnecting")),
                        reconcile_pending=bool(state.get("reconcile_pending")),
                        last_reconcile=state.get("last_reconcile"),
+                       coverage_by_interval=state.get("coverage_by_interval", {}),
                        attempts=int(state.get("attempts") or 0),
                        backoff_s=float(state.get("backoff_s") or 0.0), **projected)
 
     @bp.post("/api/brokers/upstox/stream/reconcile")
     def api_upstox_stream_reconcile():
-        from backend.brokerdata import BrokerError
-        from backend.upstox_live import reconcile_session
+        from backend.brokerdata import BrokerAuthError, BrokerError
+        from backend.upstox_live import reconcile_session, reconciliation_update
+        from backend.upstox_readiness import fetch_nifty_session
 
         uid = current_user_id()
         state = stream_states.get(uid)
-        if not state:
+        if not state or not state["running"]:
             return jsonify(error="start the Upstox stream before reconciliation"), 409
+        generation = state["generation"]
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or not isinstance(data.get("interval"), str):
             return jsonify(error="interval and instrument_keys are required"), 400
         try:
             creds = broker_creds(uid, "upstox")
             snapshot = state["live"].snapshot(now=datetime.now(UTC), connected=state["connected"])
+            # Only attempt a session verification for an otherwise valid
+            # bounded reconciliation request; it cannot authorize live options.
+            keys = data.get("instrument_keys")
+            if (data["interval"] not in ("5minute", "15minute") or not isinstance(keys, list)
+                    or not 1 <= len(keys) <= 3 or any(not isinstance(key, str) for key in keys)
+                    or len(set(keys)) != len(keys)
+                    or any(key not in state["symbols"] or not key.startswith(("NSE_INDEX|", "NSE_EQ|"))
+                           for key in keys)):
+                return jsonify(error="reconcile 1 to 3 distinct subscribed NSE index/equity keys"), 400
+            verified_session = fetch_nifty_session(creds)
             result = reconcile_session(
-                store, uid, creds, keys=data.get("instrument_keys"), subscribed=state["symbols"],
-                interval=data["interval"], samples=snapshot["sampled_candles"])
-            if result.get("http_status") == 200:
-                state["reconcile_pending"] = False
-                state["last_reconcile"] = {
-                    "at": datetime.now(UTC).isoformat(),
-                    "interval": data["interval"],
-                    "status": result.get("status"),
-                }
-            return jsonify(result), result["http_status"]
+                store, uid, creds, keys=keys, subscribed=state["symbols"],
+                interval=data["interval"], samples=snapshot["sampled_candles"],
+                verified_session=verified_session)
+            if (stream_states.get(uid) is not state or state["generation"] != generation
+                    or not state["running"]):
+                return jsonify(error="stream changed during reconciliation; retry with current stream"), 409
+            update = reconciliation_update(result, interval=data["interval"], now=datetime.now(UTC),
+                                           previous=state.get("coverage_by_interval"))
+            state.update(update)
+            if result.get("http_status") in (401, 403):
+                stop_stream(uid)
+            return jsonify({**result, **update}), result["http_status"]
+        except BrokerAuthError:
+            if stream_states.get(uid) is state and state["generation"] == generation:
+                stop_stream(uid)
+            return jsonify(error="Upstox reconnect required"), 401
         except BrokerError as exc:
-            return _upstox_error(exc)
+            if stream_states.get(uid) is state and state["generation"] == generation:
+                state["reconcile_pending"] = True
+                state["coverage_by_interval"] = {}
+            status = 429 if "rate limit" in str(exc).lower() else 502
+            return jsonify(error="Upstox reconciliation failed"), status
         except Exception:
             return jsonify(error="Upstox reconciliation failed"), 502
 
@@ -494,11 +557,14 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                 _upstox_date(expiry)
             except BrokerInputError:
                 return jsonify(error="expiry must use YYYY-MM-DD"), 400
+        if state.get("reconcile_pending"):
+            return jsonify(data_valid=False, classification="NO_SIGNAL",
+                           reason="Upstox reconnect coverage unverified")
         generation = state["generation"]
 
         def snapshot():
             if (stream_states.get(uid) is not state or state["generation"] != generation
-                    or not state["running"]):
+                    or not state["running"] or state.get("reconcile_pending")):
                 return {}
             result = state["live"].snapshot(now=datetime.now(UTC), connected=state["connected"])
             if stream_states.get(uid) is not state or state["generation"] != generation:

@@ -397,9 +397,12 @@ class TestBrokerEndpoints(unittest.TestCase):
             self.assertTrue(status["connected"])
             self.assertTrue(status["stale"])  # no exchange timestamp, transport alone is not freshness
             self.assertEqual(status["nifty_readiness"]["classification"], "NO_SIGNAL")
-            with patch("backend.upstox_live.reconcile_session", return_value={
-                "http_status": 200, "status": "complete", "results": [], "coverage_verified": False,
-            }) as reconcile:
+            with (
+                patch("backend.upstox_readiness.fetch_nifty_session", return_value={"eligible": False}),
+                patch("backend.upstox_live.reconcile_session", return_value={
+                    "http_status": 200, "status": "complete", "results": [], "coverage_verified": False,
+                }) as reconcile,
+            ):
                 response = self.client.post("/api/brokers/upstox/stream/reconcile", json={
                     "instrument_keys": ["NSE_INDEX|Nifty 50"], "interval": "5minute", "user_id": 999,
                 })
@@ -407,10 +410,30 @@ class TestBrokerEndpoints(unittest.TestCase):
                 self.assertEqual(response.headers["Cache-Control"], "no-store")
                 self.assertEqual(reconcile.call_args.args[1], 0)
                 self.assertEqual(reconcile.call_args.kwargs["subscribed"], ["NSE_INDEX|Nifty 50"])
+                self.assertTrue(response.get_json()["reconcile_pending"])
             self.assertEqual(self.client.post("/api/brokers/upstox/stream/readiness", json={
                 "user_id": 999, "options": {"timestamp_verified": True},
             }).status_code, 400)
             self.assertEqual(self.client.post("/api/brokers/upstox/stream/readiness", json={"expiry": "bad"}).status_code, 400)
+            with patch("backend.upstox_readiness.check_stream_readiness") as blocked_check:
+                response = self.client.post("/api/brokers/upstox/stream/readiness", json={})
+                self.assertEqual(response.get_json()["classification"], "NO_SIGNAL")
+                self.assertIn("coverage", response.get_json()["reason"])
+                blocked_check.assert_not_called()
+            # Both timeframes must pass in the same stream generation before
+            # the normal readiness diagnostic may reach its provider adapter.
+            with (
+                patch("backend.upstox_readiness.fetch_nifty_session", return_value={"eligible": True}),
+                patch("backend.upstox_live.reconcile_session", return_value={
+                    "http_status": 200, "status": "complete", "results": [], "coverage_verified": True,
+                }),
+            ):
+                for interval, pending in (("5minute", True), ("15minute", False)):
+                    response = self.client.post("/api/brokers/upstox/stream/reconcile", json={
+                        "instrument_keys": ["NSE_INDEX|Nifty 50"], "interval": interval,
+                    })
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.get_json()["reconcile_pending"], pending)
             with patch("backend.upstox_readiness.check_stream_readiness", return_value={
                 "data_valid": False, "classification": "NO_SIGNAL", "reason": "unverified timestamp",
             }) as check:

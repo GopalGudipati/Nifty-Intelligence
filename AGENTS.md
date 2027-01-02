@@ -134,6 +134,9 @@ results into the PR. Tests must be offline: inject fetcher, opener,
 bhavcopy_fetcher, or broker transports; never let tests call a real network.
 For per-case clocks/transports inside test loops, use `Mock(return_value=value)` or explicitly bind the loop variable; do not use `lambda: value` or a closure over a changing iteration variable (Ruff B023). Fix the underlying lint failure before rerunning CI.
 
+For Upstox reconnect changes, also run `python -m unittest tests.test_upstox_reconnect`;
+this suite is registered in the required CI fast gate.
+
 For experiment-registry changes, also run `python -m unittest tests.test_nifty_registry`; this suite is registered in the required CI fast gate.
 
 Useful deterministic helpers:
