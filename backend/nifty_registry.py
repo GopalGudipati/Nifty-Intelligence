@@ -7,9 +7,9 @@ import json
 
 from backend.brokerdata import BrokerInputError
 from backend.db import Store
-from backend.nifty_validation import compute_walkforward_metrics
+from backend.nifty_validation import ValidationInputError, evaluate_walkforward_ab
 
-REGISTRY_VERSION = "nifty-registry-v1"
+REGISTRY_VERSION = "nifty-registry-v2"
 
 
 class RegistryError(BrokerInputError):
@@ -31,7 +31,7 @@ def register_champion_challenger_experiment(
     tuned_on_final_test: bool = False,
     store: Store | None = None,
 ) -> dict:
-    """Compare champion vs challenger at identical origins; never auto-promotes."""
+    """Persist an unverified numerical comparison, never a real SHIP verdict."""
     if tuned_on_final_test:
         raise RegistryError("registry: challenger tuned on final test is disqualified")
     champ_origins = [r.get("origin") for r in champion_records]
@@ -39,22 +39,14 @@ def register_champion_challenger_experiment(
     if champ_origins != chall_origins:
         raise RegistryError("registry: champion and challenger must share identical origins")
 
-    champ_m = compute_walkforward_metrics(champion_records)
-    chall_m = compute_walkforward_metrics(challenger_records)
-    n = len(challenger_records)
-    if n < min_samples or not champion_records:
-        decision = "BLOCKED"
-        reason = f"insufficient matched origins ({n} < {min_samples})"
-    else:
-        delta_dir = (chall_m["directional_accuracy"] - champ_m["directional_accuracy"]) * 100.0
-        brier_ok = chall_m["brier_score"] <= champ_m["brier_score"]
-        cov_ok = chall_m["range_coverage"] >= 0.75
-        if delta_dir >= 2.0 and brier_ok and cov_ok:
-            decision = "SHIP"
-            reason = f"challenger wins (+{delta_dir:.2f} pts, non-worse Brier); shadow-only pending PR"
-        else:
-            decision = "REJECT"
-            reason = f"challenger below gate (delta={delta_dir:.2f} pts)"
+    try:
+        comparison = evaluate_walkforward_ab(
+            engine="champion_challenger", version=challenger_version, horizon="unspecified",
+            baseline_records=champion_records, candidate_records=challenger_records,
+            min_samples=min_samples,
+        )
+    except ValidationInputError as exc:
+        raise RegistryError(str(exc)) from exc
 
     manifest = {
         "registry_version": REGISTRY_VERSION,
@@ -65,13 +57,19 @@ def register_champion_challenger_experiment(
         "dataset_version": dataset_version,
         "cutoff_ts": cutoff_ts,
         "embargo_steps": embargo_steps,
-        "matched_origins": n,
-        "decision": decision,
-        "reason": reason,
+        "matched_origins": comparison["matched_origins"],
+        "matched_evaluated_origins": comparison["matched_evaluated_origins"],
+        "decision": comparison["decision"],
+        "reason": comparison["reason"],
+        "metric_gate": comparison["metric_gate"],
+        "metric_gate_reason": comparison["metric_gate_reason"],
+        "comparison_sha256": comparison["evidence_sha256"],
+        "is_evaluation_evidence": False,
+        "shadow_authorized": False,
         "production_promoted": False,
         "requires_separate_pr_and_joint_signoff": True,
-        "champion_metrics": champ_m,
-        "challenger_metrics": chall_m,
+        "champion_metrics": comparison["baseline"],
+        "challenger_metrics": comparison["candidate"],
     }
     manifest["evidence_sha256"] = hashlib.sha256(
         json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()

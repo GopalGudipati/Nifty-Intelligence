@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
@@ -150,7 +151,7 @@ def evaluate_ab_gate(
     authorized_sample_count: int,
     tuned_on_final: bool = False,
 ) -> dict:
-    """Evaluate pre-registered SHIP/REJECT/BLOCKED gate without modifying model params."""
+    """Evaluate aggregate thresholds; caller-supplied metrics are not real evidence."""
     if tuned_on_final:
         raise ProtocolViolationError("protocol: candidate tuned on final_test is disqualified")
     min_total = sum(MIN_SAMPLES_BY_SPLIT.values())
@@ -158,6 +159,9 @@ def evaluate_ab_gate(
         return {
             "protocol_version": PROTOCOL_VERSION,
             "decision": "BLOCKED",
+            "metric_gate": "BLOCKED",
+            "is_evaluation_evidence": False,
+            "shadow_authorized": False,
             "reason": f"authorized_sample_count={authorized_sample_count} < required={min_total}",
             "winning_horizons": 0,
             "aggregate_improvement_pts": 0.0,
@@ -170,6 +174,12 @@ def evaluate_ab_gate(
         cand = candidate_by_horizon.get(h)
         if base is None or cand is None:
             raise ProtocolViolationError(f"protocol: missing horizon {h} in A/B metrics")
+        for metrics in (base, cand):
+            for key in ("directional_accuracy", "brier_score", "interval_coverage_80"):
+                value = metrics.get(key)
+                if (isinstance(value, bool) or not isinstance(value, (int, float))
+                        or not math.isfinite(value) or not 0.0 <= value <= 1.0):
+                    raise ProtocolViolationError(f"protocol: invalid {key} for {h}")
         delta = (cand["directional_accuracy"] - base["directional_accuracy"]) * 100.0
         total_delta += delta
         brier_ok = cand["brier_score"] <= base["brier_score"] + SHIP_GATE["max_brier_regression"]
@@ -183,7 +193,11 @@ def evaluate_ab_gate(
     )
     return {
         "protocol_version": PROTOCOL_VERSION,
-        "decision": "SHIP" if ship else "REJECT",
+        "decision": "BLOCKED",
+        "metric_gate": "PASS" if ship else "FAIL",
+        "is_evaluation_evidence": False,
+        "shadow_authorized": False,
+        "reason": "aggregate metrics do not prove a frozen, authorized matched-origin experiment",
         "winning_horizons": wins,
         "aggregate_improvement_pts": round(total_delta, 4),
     }
@@ -206,7 +220,9 @@ def build_protocol_manifest(*, dataset_version: str, model_version: str, authori
         "eligible_input_rules": ELIGIBLE_INPUT_RULES,
         "ship_gate": SHIP_GATE,
         "authorized_sample_count": authorized_sample_count,
-        "status": "READY" if authorized_sample_count >= min_total else "BLOCKED",
+        "status": "BLOCKED",
+        "sample_count_gate": "PASS" if authorized_sample_count >= min_total else "BLOCKED",
+        "is_evaluation_evidence": False,
         "joint_signoff_required": ["engineering_lead", "finance_lead"],
     }
     manifest["manifest_sha256"] = _digest(manifest)

@@ -61,8 +61,15 @@ class TestNiftyProtocol(unittest.TestCase):
         self.assertEqual(blocked["decision"], "BLOCKED")
 
         shipped = evaluate_ab_gate(base, cand_ship, authorized_sample_count=300)
-        self.assertEqual(shipped["decision"], "SHIP")
+        self.assertEqual(shipped["decision"], "BLOCKED")
+        self.assertEqual(shipped["metric_gate"], "PASS")
+        self.assertFalse(shipped["shadow_authorized"])
+        self.assertFalse(shipped["is_evaluation_evidence"])
         self.assertEqual(shipped["winning_horizons"], 4)
 
         with self.assertRaises(ProtocolViolationError):
             evaluate_ab_gate(base, cand_ship, authorized_sample_count=300, tuned_on_final=True)
+
+        invalid = {**cand_ship, "1d": {**cand_ship["1d"], "brier_score": float("nan")}}
+        with self.assertRaises(ProtocolViolationError):
+            evaluate_ab_gate(base, invalid, authorized_sample_count=300)

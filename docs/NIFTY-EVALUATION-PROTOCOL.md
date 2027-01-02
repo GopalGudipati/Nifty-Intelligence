@@ -21,3 +21,5 @@ Related to #268.
 - **SHIP gate:** win on `>= 3/4` horizons, `>= +2.0` pts aggregate directional improvement, `interval_coverage_80 >= 0.75`, no Brier score regression, and zero tuning on `final_test`.
 - **Rollback:** revert to `naive_random_walk` / `ema_crossover_v1` baseline if live drift or calibration coverage breaches thresholds.
 - **Joint sign-off:** Engineering Lead + Finance Lead (`Sarath`) before any Phase 5 model fitting.
+
+Aggregate numerical thresholds exposed by `evaluate_ab_gate` are a diagnostic `metric_gate`, not an authorized SHIP/REJECT verdict. The actual verdict remains BLOCKED until the point-in-time dataset, matched origins, frozen split and joint review are proven. The per-split sample minima still apply; a supplied total count alone proves neither split coverage nor data rights. Before evaluating the three experimental engine contracts, register the actual target/horizon crosswalk with joint agreement (see `NIFTY-PHASE5-GATES.md`).
