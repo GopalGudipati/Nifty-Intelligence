@@ -135,6 +135,24 @@ class TestReconciliation(unittest.TestCase):
                                    transport=Mock(return_value=(200, conflict)))
         self.assertEqual(result["http_status"], 409)
 
+    def test_coverage_requires_verified_session_all_windows_and_all_keys(self):
+        now = ORIGIN + timedelta(minutes=16)
+        session = {"eligible": True, "source": "upstox", "session_date": "2026-12-29",
+                   "start_ts": ORIGIN.isoformat(), "end_ts": ORIGIN.replace(hour=15, minute=30).isoformat(),
+                   "checked_at": now.isoformat()}
+        rows = [[(ORIGIN + timedelta(minutes=5*i)).isoformat(), 100, 105, 98, 101, 42, 0]
+                for i in range(3)]
+        args = (self.store, 1, {"access_token": "fixture"})
+        def reconcile(candles, **kwargs):
+            return reconcile_session(
+                *args, keys=[NIFTY], subscribed=kwargs.get("subscribed", [NIFTY]),
+                interval="5minute", samples=[], now=now, verified_session=kwargs.get("session", session),
+                transport=Mock(return_value=(200, {"status": "success", "data": {"candles": candles}})))
+        self.assertTrue(reconcile(rows)["coverage_verified"])
+        self.assertFalse(reconcile(rows[:-1])["coverage_verified"])
+        self.assertFalse(reconcile(rows, subscribed=[NIFTY, EQUITY])["coverage_verified"])
+        self.assertFalse(reconcile(rows, session=session | {"eligible": False})["coverage_verified"])
+
     def test_rate_limit_stops_and_unsubscribed_rejected(self):
         transport = Mock(return_value=(429, {}))
         args = (self.store, 1, {"access_token": "fixture"})

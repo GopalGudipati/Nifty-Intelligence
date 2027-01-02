@@ -351,7 +351,7 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                      "last_message_at": None, "last_error": None, "latest": {},
                      "live": live, "generation": 0, "attempts": 0,
                      "backoff_s": 0.0, "reconnecting": False, "reconcile_pending": False,
-                     "last_reconcile": None, "retry_status": None}
+                     "last_reconcile": None, "retry_status": None, "coverage_by_interval": {}}
 
             def active(generation):
                 return (stream_states.get(uid) is state and state["running"]
@@ -360,6 +360,7 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
             def invalidate():
                 state["connected"] = False
                 state["reconcile_pending"] = True
+                state["coverage_by_interval"] = {}
                 state["generation"] = live.reset()
 
             def make_stream():
@@ -479,6 +480,7 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                        reconnecting=bool(state.get("reconnecting")),
                        reconcile_pending=bool(state.get("reconcile_pending")),
                        last_reconcile=state.get("last_reconcile"),
+                       coverage_by_interval=state.get("coverage_by_interval", {}),
                        attempts=int(state.get("attempts") or 0),
                        backoff_s=float(state.get("backoff_s") or 0.0), **projected)
 
@@ -486,6 +488,7 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
     def api_upstox_stream_reconcile():
         from backend.brokerdata import BrokerError
         from backend.upstox_live import reconcile_session, reconciliation_update
+        from backend.upstox_readiness import fetch_nifty_session
 
         uid = current_user_id()
         state = stream_states.get(uid)
@@ -498,13 +501,25 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
         try:
             creds = broker_creds(uid, "upstox")
             snapshot = state["live"].snapshot(now=datetime.now(UTC), connected=state["connected"])
+            # Only attempt a session verification for an otherwise valid
+            # bounded reconciliation request; it cannot authorize live options.
+            keys = data.get("instrument_keys")
+            if (data["interval"] not in ("5minute", "15minute") or not isinstance(keys, list)
+                    or not 1 <= len(keys) <= 3 or any(not isinstance(key, str) for key in keys)
+                    or len(set(keys)) != len(keys)
+                    or any(key not in state["symbols"] or not key.startswith(("NSE_INDEX|", "NSE_EQ|"))
+                           for key in keys)):
+                return jsonify(error="reconcile 1 to 3 distinct subscribed NSE index/equity keys"), 400
+            verified_session = fetch_nifty_session(creds)
             result = reconcile_session(
-                store, uid, creds, keys=data.get("instrument_keys"), subscribed=state["symbols"],
-                interval=data["interval"], samples=snapshot["sampled_candles"])
+                store, uid, creds, keys=keys, subscribed=state["symbols"],
+                interval=data["interval"], samples=snapshot["sampled_candles"],
+                verified_session=verified_session)
             if (stream_states.get(uid) is not state or state["generation"] != generation
                     or not state["running"]):
                 return jsonify(error="stream changed during reconciliation; retry with current stream"), 409
-            update = reconciliation_update(result, interval=data["interval"], now=datetime.now(UTC))
+            update = reconciliation_update(result, interval=data["interval"], now=datetime.now(UTC),
+                                           previous=state.get("coverage_by_interval"))
             state.update(update)
             if result.get("http_status") in (401, 403):
                 stop_stream(uid)

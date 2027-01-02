@@ -49,7 +49,11 @@ class TestUpstoxReconnect(unittest.TestCase):
             self.assertFalse(update["last_reconcile"]["coverage_verified"])
         verified = reconciliation_update({"http_status": 200, "coverage_verified": True},
                                          interval="5minute", now=now)
-        self.assertFalse(verified["reconcile_pending"])
+        self.assertTrue(verified["reconcile_pending"])
+        recovered = reconciliation_update({"http_status": 200, "coverage_verified": True},
+                                          interval="15minute", now=now,
+                                          previous=verified["coverage_by_interval"])
+        self.assertFalse(recovered["reconcile_pending"])
 
     def test_explicit_provider_status_and_jitter_cap(self):
         self.assertEqual(reconnect_http_status(SimpleNamespace(status_code=429)), 429)
