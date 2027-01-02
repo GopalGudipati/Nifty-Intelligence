@@ -1,6 +1,6 @@
-# NIFTY Intelligence | Stock Tracker
+# NIFTY Intelligence | Indian Market Research & Paper Trading
 
-[![CI](https://github.com/GopalGudipati/Stock-Market-Prediction/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/GopalGudipati/Stock-Market-Prediction/actions/workflows/tests.yml)
+[![CI](https://github.com/GopalGudipati/Nifty-Intelligence/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/GopalGudipati/Nifty-Intelligence/actions/workflows/tests.yml)
 
 A local-first market research and paper-trading application built for our own financial research. The immediate objective is a dependable NIFTY 50 decision-support workflow, with BANKNIFTY and Indian options context. The broader stock tracker includes other instrument definitions, charts, screening, portfolios and strategy research.
 
@@ -34,7 +34,7 @@ Implementation is not the same as validation. Some features depend on provider d
 
 ## Data integrity and limitations
 
-PR [#227](https://github.com/GopalGudipati/Stock-Market-Prediction/pull/227) removed Yahoo Finance and made Upstox the supported broker/provider. PR [#228](https://github.com/GopalGudipati/Stock-Market-Prediction/pull/228) moved the Predictions and NIFTY pages to explicit on-demand generation.
+PR [#227](https://github.com/GopalGudipati/Nifty-Intelligence/pull/227) removed Yahoo Finance and made Upstox the supported broker/provider. PR [#228](https://github.com/GopalGudipati/Nifty-Intelligence/pull/228) moved the Predictions and NIFTY pages to explicit on-demand generation.
 
 - The authenticated Upstox integration exposes OAuth, quotes, candles, option chains and an optional WebSocket stream.
 - **Important gap:** `backend/realdata.py` still has empty-return bulk daily/intraday fetch functions, and several `backend/fundamentals.py` fetchers are stubs. The live Upstox endpoints do not automatically prove end-to-end forecast data ingestion. Fundamentals, news and broad global asset coverage may be unavailable.
@@ -87,8 +87,8 @@ The legacy Flask-rendered UI was removed. Flask serves JSON; React owns the page
 Prerequisites: Git, Python 3.12, Node.js 22 and npm. Docker Desktop is optional. Use separate terminals for the API and UI.
 
 ~~~powershell
-git clone https://github.com/GopalGudipati/Stock-Market-Prediction.git
-cd Stock-Market-Prediction
+git clone https://github.com/GopalGudipati/Nifty-Intelligence.git
+cd Nifty-Intelligence
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
@@ -234,18 +234,18 @@ The project is co-developed for personal research:
 
 ### Next work, in order
 
-The active execution plan is the [dependency-ordered seven-phase Upstox-only upgrade roadmap](docs/NIFTY-UPGRADE-ROADMAP.md#remaining-execution-sequence), tracked in [#231](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/231). Finish [#259](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/259) (existing PR #260, research-only), then Phase 1 implementation [#274](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/274), [#275](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/275), [#276](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/276) and final live verification [#262](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/262); follow each linked predecessor and reviewed exit gate before starting the next issue. The original #232–#237 tickets are closed implementation milestones, not proof of live validation. [#179](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/179) is the final shadow audit. The priority summary below describes the same remaining gaps.
+The active execution plan is the [dependency-ordered seven-phase Upstox-only upgrade roadmap](docs/NIFTY-UPGRADE-ROADMAP.md#remaining-execution-sequence), tracked in [#231](https://github.com/GopalGudipati/Nifty-Intelligence/issues/231). Finish [#259](https://github.com/GopalGudipati/Nifty-Intelligence/issues/259) (existing PR #260, research-only), then Phase 1 implementation [#274](https://github.com/GopalGudipati/Nifty-Intelligence/issues/274), [#275](https://github.com/GopalGudipati/Nifty-Intelligence/issues/275), [#276](https://github.com/GopalGudipati/Nifty-Intelligence/issues/276) and final live verification [#262](https://github.com/GopalGudipati/Nifty-Intelligence/issues/262); follow each linked predecessor and reviewed exit gate before starting the next issue. The original #232–#237 tickets are closed implementation milestones, not proof of live validation. [#179](https://github.com/GopalGudipati/Nifty-Intelligence/issues/179) is the final shadow audit. The priority summary below describes the same remaining gaps.
 
 | Priority | Deliverable | Evidence required |
 |---|---|---|
 | P0 | Wire and validate Upstox data ingestion | Real candles, timestamps, staleness/synchronization, no-signal behavior |
 | P0 | Core NIFTY regression coverage | Existing NIFTY suites run in CI; no weakening of current tests |
 | P0 | Historical validation | Real chronological out-of-sample A/B results vs baseline |
-| P0 | [#179: 20-day real market paper audit](https://github.com/GopalGudipati/Stock-Market-Prediction/issues/179) | Immutable forecasts, actual outcomes and failure review over at least 20 sessions |
+| P0 | [#179: 20-day real market paper audit](https://github.com/GopalGudipati/Nifty-Intelligence/issues/179) | Immutable forecasts, actual outcomes and failure review over at least 20 sessions |
 | P1 | Empirical calibration | Real held-out results; record SHIP or REJECT before changing constants |
 | P1 | Readiness and scope review | Startup/caching, BANKNIFTY dedicated pipeline and unsupported data fields verified before expanding scope |
 
-Roadmap tickets [#173–#178](docs/NIFTY-INTELLIGENCE-ROADMAP.md) and [#188–#195](docs/PRODUCT-SCOPE-AND-AUDIT.md) document earlier implementation milestones; closed tickets do not establish live-data accuracy. Track currently open work in [GitHub Issues](https://github.com/GopalGudipati/Stock-Market-Prediction/issues). Do not duplicate existing tickets or treat the README as proof of completed validation.
+Roadmap tickets [#173–#178](docs/NIFTY-INTELLIGENCE-ROADMAP.md) and [#188–#195](docs/PRODUCT-SCOPE-AND-AUDIT.md) document earlier implementation milestones; closed tickets do not establish live-data accuracy. Track currently open work in [GitHub Issues](https://github.com/GopalGudipati/Nifty-Intelligence/issues). Do not duplicate existing tickets or treat the README as proof of completed validation.
 
 ## Contributing
 

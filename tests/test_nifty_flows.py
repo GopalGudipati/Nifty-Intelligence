@@ -43,6 +43,48 @@ class TestNiftyFlows(unittest.TestCase):
         self.assertEqual(at_mid[0]["net_cr"], -1400.0)
         self.assertEqual(at_mid[0]["status"], "revised")
 
+    def test_late_ingestion_and_same_publication_retry(self):
+        raw = {"trade_date": "2026-12-29", "category": "DII", "source": "nse_official",
+               "published_ts": "2026-12-29T18:30:00+05:30", "net_cr": 150.0}
+        first = normalize_fii_dii_flow(raw, ingested_at="2026-12-30T10:01:00+05:30")
+        retry = normalize_fii_dii_flow(raw, ingested_at="2026-12-30T12:01:00+05:30")
+        self.assertEqual(first["revision_id"], retry["revision_id"])
+        self.assertEqual(query_flows_as_of([first, retry], origin_ts="2026-12-30T09:30:00+05:30"), [])
+        self.assertEqual(query_flows_as_of([retry, first], origin_ts="2026-12-30T12:15:00+05:30"), [first])
+        self.assertIsNone(first["buy_cr"])
+        self.assertIsNone(first["sell_cr"])
+        self.assertFalse(first["source_authenticity_verified"])
+        self.assertEqual(first["freshness_state"], "eod")
+        conflict = normalize_fii_dii_flow(raw | {"net_cr": 200.0}, ingested_at="2026-12-30T12:01:00+05:30")
+        for rows in ([first, conflict], [conflict, first]):
+            with self.assertRaises(FlowValidationError):
+                query_flows_as_of(rows, origin_ts="2026-12-30T12:15:00+05:30")
+
+    def test_invalid_metadata_chronology_and_values(self):
+        raw = {"trade_date": "2026-12-29", "category": "FII", "source": "nse_official",
+               "published_ts": "2026-12-29T18:30:00+05:30", "buy_cr": 1200, "sell_cr": 1500, "net_cr": -300}
+        for updates in (
+            {"trade_date": "not-a-date"},
+            {"trade_date": "2026-12-30"},
+            {"published_ts": "2026-12-29T18:30:00"},
+            {"source": "unknown"},
+            {"units": "INR_LAKH"},
+            {"market_scope": "DERIVATIVES"},
+            {"status": "invalid"},
+            {"buy_cr": -1},
+            {"sell_cr": float("inf")},
+            {"net_cr": float("nan")},
+            {"net_cr": True},
+            {"net_cr": 300},
+        ):
+            with self.subTest(updates=updates), self.assertRaises(FlowValidationError):
+                normalize_fii_dii_flow(raw | updates, ingested_at="2026-12-29T18:31:00+05:30")
+        with self.assertRaises(FlowValidationError):
+            normalize_fii_dii_flow(raw, ingested_at="2026-12-29T18:29:00+05:30")
+        with self.assertRaises(FlowValidationError):
+            query_flows_as_of([], origin_ts="2026-12-30T09:30:00")
+        self.assertEqual(query_flows_as_of([], origin_ts="2026-12-30T09:30:00+05:30"), [])
+
     def test_rejects_missing_pub_time_or_nonfinite(self):
         with self.assertRaises(FlowValidationError):
             normalize_fii_dii_flow(

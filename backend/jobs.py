@@ -15,6 +15,7 @@ class JobQueue:
     def __init__(self, store, workers=0, queue_adapter=None, metrics=None):
         self.store = store
         self.handlers = {}
+        self.owner_handlers = set()
         self._q = _queue.Queue()
         self._threads = []
         # External adapter (e.g. Redis) for multi-process workers; the default
@@ -25,8 +26,13 @@ class JobQueue:
         self._stop = threading.Event()
         self._accepting = True
 
-    def register(self, kind, fn):
+    def register(self, kind, fn, *, pass_owner=False):
+        """Optionally pass the persisted job owner as a third handler argument."""
         self.handlers[kind] = fn
+        if pass_owner:
+            self.owner_handlers.add(kind)
+        else:
+            self.owner_handlers.discard(kind)
 
     def start(self):
         self._stop.clear()
@@ -113,7 +119,11 @@ class JobQueue:
         started = time.perf_counter()
         outcome = "error"
         try:
-            result = handler(row.get("payload") or {}, progress)
+            args = (row.get("payload") or {}, progress)
+            if row["kind"] in self.owner_handlers:
+                result = handler(*args, row["user_id"])
+            else:
+                result = handler(*args)
             self.store.update_job(
                 job_id, status="done",
                 result=result if isinstance(result, dict) else {"result": result})
