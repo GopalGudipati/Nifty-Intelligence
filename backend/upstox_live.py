@@ -167,9 +167,37 @@ class LiveObservations:
         }
 
 
+def _expected_completed_windows(session: dict | None, interval: str, now: datetime) -> set[datetime]:
+    """Only a current, server-verified normal session can define expected windows."""
+    if not session or session.get("eligible") is not True or session.get("source") != "upstox":
+        return set()
+    try:
+        start, end, checked = (datetime.fromisoformat(session[name]) for name in
+                               ("start_ts", "end_ts", "checked_at"))
+        local = now.astimezone(IST)
+        if (any(ts.utcoffset() is None for ts in (start, end, checked))
+                or not start <= checked <= now < end
+                or now - checked > timedelta(seconds=DEFAULT_MAX_STALE_SECONDS)
+                or session.get("session_date") != local.date().isoformat()
+                or start.astimezone(IST) != datetime.combine(local.date(), time(9, 15), IST)
+                or end.astimezone(IST) != datetime.combine(local.date(), time(15, 30), IST)
+                or local.weekday() >= 5):
+            return set()
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return set()
+    duration = timedelta(minutes=5 if interval == "5minute" else 15)
+    expected = set()
+    cursor = start
+    while cursor + duration <= now and cursor + duration <= end:
+        expected.add(cursor)
+        cursor += duration
+    return expected
+
+
 def reconcile_session(
     store: Store, user_id: int, creds: dict, *, keys: object, subscribed: list[str],
     interval: str, samples: list[dict], now: datetime | None = None,
+    verified_session: dict | None = None,
     transport: Callable[..., Any] | None = None,
 ) -> dict:
     """Explicit, bounded current-day REST reconciliation; sampled bars never stored."""
@@ -187,6 +215,7 @@ def reconcile_session(
     if reference.utcoffset() is None:
         raise ValueError("now must include a timezone")
     session = reference.astimezone(IST).date().isoformat()
+    expected = _expected_completed_windows(verified_session, interval, reference)
     results: list[dict] = []
     error: str | None = None
     http_status = 200
@@ -226,12 +255,19 @@ def reconcile_session(
             else:
                 match = "sample_range_mismatch"
             checks.append({"date": sample["date"], "status": match})
+        observed = {datetime.fromisoformat(row["candle_start"]) for row in rows}
+        covered = bool(expected) and expected.issubset(observed) and all(
+            check["status"] == "sample_within_provider_range" for check in checks
+        )
         results.append({
             "instrument_key": key, "freshness_state": data["freshness_state"],
-            "observed_candles": len(rows), "sample_checks": checks, **counts,
+            "observed_candles": len(rows), "sample_checks": checks,
+            "expected_completed_windows": len(expected), "coverage_verified": covered, **counts,
         })
+    coverage = (not error and set(instruments) == set(subscribed)
+                and len(results) == len(instruments) and all(row["coverage_verified"] for row in results))
     return {"status": "blocked" if error else "complete", "error": error,
-            "http_status": http_status, "coverage_verified": False, "results": results}
+            "http_status": http_status, "coverage_verified": coverage, "results": results}
 
 
 class BoundedReconnectController:
@@ -290,4 +326,29 @@ class BoundedReconnectController:
             if http_status == 429:
                 delay = min(self.max_delay_seconds, max(delay, 15.0))
             self._attempts += 1
-            return round(delay + max(0.0, min(jitter_seconds, 2.0)), 3)
+            return round(min(self.max_delay_seconds, delay + max(0.0, min(jitter_seconds, 2.0))), 3)
+
+
+def reconnect_http_status(error: object) -> int | None:
+    """Use explicit HTTP status metadata, never infer auth from error text."""
+    for name in ("status", "status_code"):
+        value = getattr(error, name, None)
+        if type(value) is int and value in (401, 403, 429):
+            return value
+    return None
+
+
+def reconciliation_update(
+    result: dict, *, interval: str, now: datetime, previous: dict | None = None,
+) -> dict:
+    """Both candle intervals need verified coverage within the same generation."""
+    verified = result.get("http_status") == 200 and result.get("coverage_verified") is True
+    coverage = {**(previous or {}), interval: verified}
+    return {
+        "coverage_by_interval": coverage,
+        "reconcile_pending": not all(coverage.get(item) is True for item in ("5minute", "15minute")),
+        "last_reconcile": {
+            "at": now.isoformat(), "interval": interval, "status": result.get("status"),
+            "coverage_verified": verified,
+        },
+    }
