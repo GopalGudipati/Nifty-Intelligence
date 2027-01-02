@@ -47,7 +47,9 @@ export default function Nifty() {
   const upstoxQuote = useApi(upstoxConnected ? "/api/broker-quote?provider=upstox&symbol=NIFTY" : null, { every: 30_000 });
   const upstoxStream = useApi(upstoxConnected ? "/api/brokers/upstox/stream" : null, { every: 5_000 });
   const enginesQ = useApi("/api/nifty/engines");
-  const history = useApi(`/api/stocks/NIFTY/history?range=${range}&format=ohlc&agg=day`);
+  const [historySource, setHistorySource] = useState("market");
+  const cacheSelected = upstoxConnected && historySource === "upstox";
+  const history = useApi(`/api/stocks/NIFTY/history?range=${range}&format=ohlc&agg=day${cacheSelected ? "&source=upstox" : ""}`);
   const [predData, setPredData] = useState<Json | null>(null);
   const [predLoading, setPredLoading] = useState(false);
   const [predError, setPredError] = useState<string | null>(null);
@@ -56,7 +58,7 @@ export default function Nifty() {
     setPredError(null);
     setPredData(null);
     try {
-      setPredData(await api.get("/api/stocks/NIFTY/prediction"));
+      setPredData(await api.get(upstoxConnected ? "/api/stocks/NIFTY/prediction?source=upstox" : "/api/stocks/NIFTY/prediction"));
     } catch (e) {
       setPredError(e instanceof Error ? e.message : "Failed to generate prediction");
     } finally {
@@ -121,17 +123,20 @@ export default function Nifty() {
           ["MarketEngine quote source", d.provenance?.source ?? d.data_source ?? "Unavailable", <Badge variant="warning">{(d.provenance?.freshness_state ?? d.freshness_state) === "live" ? "Exchange freshness unverified" : (d.provenance?.freshness_state ?? d.freshness_state ?? "unavailable")}</Badge>],
         ]} />
       )}</Async>
-      <Section title="Price" description="MarketEngine history (may include simulated or approximate bars); not a verified Upstox live-candle feed." actions={<>
+      <Section title="Price" description={cacheSelected ? "Authorized historical Upstox cache · coverage unverified; never live." : "MarketEngine history (may include simulated or approximate bars); not a verified Upstox live-candle feed."} actions={<>
+        {upstoxConnected && <Segmented label="Data source" options={[["market", "Offline / MarketEngine"], ["upstox", "Upstox cached"]]} value={historySource} onValue={(value) => { setHistorySource(value); setBar(null); }} />}
         <Segmented label="Renderer" options={[["lightweight", "Pro Chart (preview)"], ["classic", "Classic"]]} value={chartEngine} onValue={setChartEngine} />
         <Segmented label="Range" options={["1D", "1W", "1M", "6M", "1Y", "5Y"]} value={range} onValue={setRange} />
         <Segmented label="Chart type" options={[["candles", "Candles"], ["line", "Line"], ["area", "Area"], ["bar", "Bars"]]} value={type} onValue={setType} />
       </>}>
-        <Async q={history} rows={8}>{() => chartEngine === "lightweight"
+        <Async q={history} rows={8}>{() => cacheSelected && series.length === 0
+          ? <p className="text-sm text-muted-foreground">No eligible cached Upstox bars for this range. No simulated fallback.</p>
+          : chartEngine === "lightweight"
           ? <LightweightPriceChart symbol="NIFTY" series={series} type={type} lines={lines} onHover={setBar} />
           : <PriceChart symbol="NIFTY" series={series} type={type} lines={lines} onHover={setBar} />}</Async>
         <Toolbar className="min-h-5 text-muted-foreground tabular-nums">{bar ? `${bar.date}: open ${money(bar.open, "INR")}, high ${money(bar.high, "INR")}, low ${money(bar.low, "INR")}, close ${money(bar.close, "INR")}` : "Point at the chart to read a day's prices."}</Toolbar>
       </Section>
-      <Section title="Forecast" description="Experimental historical-model forecast; inputs may be simulated. Targets and points are fixed to the forecast reference price." actions={
+      <Section title="Forecast" description={upstoxConnected ? "Research-only forecast using your authorized Upstox historical cache. Missing inputs abstain; coverage and accuracy are unverified." : "Experimental historical-model forecast; offline inputs may be simulated. Targets and points are fixed to the forecast reference price."} actions={
         <Button onClick={generatePrediction} disabled={predLoading}>{predLoading ? "Generating…" : "Generate"}</Button>
       }>
         {predError && <p className="text-sm text-destructive">{predError}</p>}
@@ -139,6 +144,7 @@ export default function Nifty() {
         {predData && <>
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             <Badge variant="warning">Experimental · Uncalibrated</Badge>
+            <span>{predData.source === "upstox" ? "Upstox cache · research only" : "MarketEngine · demo / unverified"}</span>
             <span>Forecast reference: {money(positiveFinite(predData.current_price), "INR")}</span>
             {predData.generated_at && <span>Generated: {predData.generated_at}</span>}
           </div>
@@ -146,7 +152,7 @@ export default function Nifty() {
           <DataTable rows={predData.classification === "NO_SIGNAL" ? [] : (predData.predictions ?? [])} rowKey={(r) => r.horizon_days} empty="No forecast available." columns={[
           { head: "Horizon", cell: (r) => `${r.horizon_days}d` }, { head: "Predicted points", cell: (r) => signed(forecastPoints(predData.current_price, r.predicted_price), " pts") }, { head: "Forecast target", cell: (r) => money(positiveFinite(r.predicted_price), "INR") }, { head: "Change", cell: (r) => <Change value={r.change_pct} /> },
           { head: "80% range", cell: (r) => `${money(r.low, "INR")} – ${money(r.high, "INR")}` }, { head: "Signal", cell: (r) => <Signal value={predData.signals?.[String(r.horizon_days)] ?? predData.signal} /> },
-          { head: "Past directional accuracy", cell: (r) => pct(predData.backtest?.ensemble_by_horizon?.[r.horizon_days]?.directional_accuracy_pct) },
+          { head: "Past directional accuracy", cell: (r) => predData.research_only ? "Not validated" : pct(predData.backtest?.ensemble_by_horizon?.[r.horizon_days]?.directional_accuracy_pct) },
         ]} />
         </>}
       </Section>
