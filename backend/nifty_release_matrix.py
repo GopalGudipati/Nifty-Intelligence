@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 
-RELEASE_MATRIX_VERSION = "nifty-v1.0-matrix-v1"
+RELEASE_MATRIX_VERSION = "nifty-v1.0-matrix-v2"
+FROZEN_REQUIREMENT_COUNT = 96
 
 V1_MATRIX_ITEMS: tuple[dict, ...] = (
     {"issue": 274, "phase": "1", "area": "upstox_market_cache", "status": "PASS_OFFLINE"},
@@ -20,7 +21,7 @@ V1_MATRIX_ITEMS: tuple[dict, ...] = (
     {"issue": 268, "phase": "5", "area": "preregistered_ab_protocol", "status": "PASS_OFFLINE"},
     {"issue": 269, "phase": "3", "area": "regime_feature_ablations", "status": "PASS_OFFLINE"},
     {"issue": 270, "phase": "4", "area": "experimental_engines_persistence", "status": "PASS_OFFLINE"},
-    {"issue": 271, "phase": "5", "area": "walkforward_calibration_gates", "status": "PASS_OFFLINE"},
+    {"issue": 271, "phase": "5", "area": "walkforward_calibration_gates", "status": "BLOCKED_LIVE_EVIDENCE"},
     {"issue": 272, "phase": "6", "area": "dashboard_accuracy_ux", "status": "PASS_OFFLINE"},
     {"issue": 290, "phase": "1", "area": "tick_quote_quality_gate", "status": "PASS_OFFLINE"},
     {"issue": 291, "phase": "2", "area": "pit_data_quality_coverage", "status": "PASS_OFFLINE"},
@@ -30,26 +31,50 @@ V1_MATRIX_ITEMS: tuple[dict, ...] = (
     {"issue": 295, "phase": "5", "area": "uncertainty_selective_quality", "status": "PASS_OFFLINE"},
     {"issue": 296, "phase": "5", "area": "paper_options_pnl_realism", "status": "PASS_OFFLINE"},
     {"issue": 297, "phase": "5", "area": "stress_test_resilience", "status": "PASS_OFFLINE"},
-    {"issue": 298, "phase": "5", "area": "experiment_registry_gate", "status": "PASS_OFFLINE"},
+    {"issue": 298, "phase": "5", "area": "experiment_registry_gate", "status": "BLOCKED_LIVE_EVIDENCE"},
     {"issue": 299, "phase": "6", "area": "research_explanation_replay_ux", "status": "PASS_OFFLINE"},
     {"issue": 300, "phase": "6", "area": "latency_cache_resource_budget", "status": "PASS_OFFLINE"},
     {"issue": 301, "phase": "6", "area": "secrets_isolation_dr_audit", "status": "PASS_OFFLINE"},
     {"issue": 302, "phase": "6", "area": "daily_health_evaluation_report", "status": "PASS_OFFLINE"},
+    {"issue": 330, "phase": "5", "area": "verified_matched_origin_evaluation", "status": "BLOCKED_LIVE_EVIDENCE"},
     {"issue": 179, "phase": "7", "area": "twenty_day_live_paper_audit", "status": "BLOCKED_LIVE_EVIDENCE"},
+    {"issue": 303, "phase": "7", "area": "frozen_requirements_evidence_matrix", "status": "BLOCKED_REQUIREMENT_EVIDENCE"},
+    {"issue": 332, "phase": "7", "area": "joint_release_acceptance", "status": "BLOCKED_LIVE_EVIDENCE"},
+    {"issue": 231, "phase": "7", "area": "original_seven_phase_exit_gates", "status": "BLOCKED_LIVE_EVIDENCE"},
 )
 
 
 def build_release_acceptance_matrix() -> dict:
     """Return deterministic Phase 7 acceptance manifest without promoting unverified live gates."""
-    blocked = [item["issue"] for item in V1_MATRIX_ITEMS if item["status"] != "PASS_OFFLINE"]
+    # Issue-level milestones are not individually evidenced requirements.
+    items = [
+        {**item, "release_acceptance": "BLOCKED",
+         "implementation_status": "IMPLEMENTATION_ONLY" if item["status"] == "PASS_OFFLINE" else "UNVERIFIED",
+         "acceptance_evidence_verified": False}
+        for item in V1_MATRIX_ITEMS
+    ]
+    blocked = [item["issue"] for item in items if item["status"] != "PASS_OFFLINE"]
     manifest = {
         "matrix_version": RELEASE_MATRIX_VERSION,
         "research_only": True,
         "orders_allowed": False,
-        "overall_status": "BLOCKED_PENDING_LIVE_GATES" if blocked else "READY",
+        "overall_status": "BLOCKED_PENDING_LIVE_GATES",
+        "release_authorized": False,
+        "requirement_inventory": {
+            "expected_count": FROZEN_REQUIREMENT_COUNT,
+            "individually_evidenced_count": 0,
+            "status": "BLOCKED",
+            "reason": "issue-level tracker is not the frozen 96-row reviewed requirement inventory",
+        },
+        "paper_audit": {
+            "required_eligible_sessions": 20,
+            "verified_eligible_sessions": 0,
+            "status": "BLOCKED",
+            "reason": "no qualifying reviewed SHIP or complete consecutive session evidence",
+        },
         "blocked_issues": blocked,
         "joint_signoff_required": ["GopalGudipati", "Sarath"],
-        "items": list(V1_MATRIX_ITEMS),
+        "items": items,
     }
     manifest["matrix_sha256"] = hashlib.sha256(
         json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
