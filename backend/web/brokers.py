@@ -413,6 +413,7 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                            and time.monotonic() < deadline):
                         time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
                     if stream_states.get(uid) is state and state["running"]:
+                        state["reconcile_pending"] = True
                         state["stream"] = make_stream()
 
             threading.Thread(target=run_stream, daemon=True).start()
@@ -437,6 +438,8 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                        last_error=state["last_error"], latest=state["latest"],
                        stale=projected["market_data_stale"],
                        reconnecting=bool(state.get("reconnecting")),
+                       reconcile_pending=bool(state.get("reconcile_pending")),
+                       last_reconcile=state.get("last_reconcile"),
                        attempts=int(state.get("attempts") or 0),
                        backoff_s=float(state.get("backoff_s") or 0.0), **projected)
 
@@ -458,6 +461,13 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
             result = reconcile_session(
                 store, uid, creds, keys=data.get("instrument_keys"), subscribed=state["symbols"],
                 interval=data["interval"], samples=snapshot["sampled_candles"])
+            if result.get("http_status") == 200:
+                state["reconcile_pending"] = False
+                state["last_reconcile"] = {
+                    "at": datetime.now(UTC).isoformat(),
+                    "interval": data["interval"],
+                    "status": result.get("status"),
+                }
             return jsonify(result), result["http_status"]
         except BrokerError as exc:
             return _upstox_error(exc)

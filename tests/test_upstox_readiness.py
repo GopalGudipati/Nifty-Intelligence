@@ -122,6 +122,11 @@ class TestUpstoxReadiness(unittest.TestCase):
             self.assertIsNone(result["option_chain"]["source_ts"])
             self.assertFalse(result["option_chain"]["timestamp_verified"])
             fetch.assert_called_once()
+        # The actual runtime adapter is REST; a wrongly verified flag cannot promote it.
+        with patch("backend.upstox_readiness.fetch_upstox_option_chain", return_value=options()):
+            result = check_stream_readiness(CREDS, snapshot=lambda: current, clock=lambda: NOW, transport=transport)
+            self.assertEqual(result["classification"], "NO_SIGNAL")
+            self.assertFalse(result["data_valid"])
         # Even a future verified provider adapter cannot use a replaced stream.
         snapshot = Mock(side_effect=[current, current, {}])
         with patch("backend.upstox_readiness.fetch_upstox_option_chain", return_value=options()):
