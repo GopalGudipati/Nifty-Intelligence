@@ -13,6 +13,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime, timedelta
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FRONTEND = os.path.join(ROOT, "frontend")
@@ -290,6 +291,64 @@ class PlaywrightSmokeTests(unittest.TestCase):
         self.page.get_by_role("heading", name="Index options", exact=True).wait_for()
         self.assertEqual(self.errors, [])
 
+    def test_nifty_stream_controls_and_quote_provenance(self):
+        context = self.browser.new_context(service_workers="block")
+        self.addCleanup(context.close)
+        self.page = context.new_page()
+        self.page.set_default_timeout(60_000)
+        self.page.on("pageerror", lambda exc: self.errors.append(str(exc)))
+        self.sign_up("nifty_stream")
+        calls = []
+        running = False
+        observation = {}
+
+        def stream_response(route):
+            nonlocal running
+            method = route.request.method
+            calls.append(method)
+            if method == "POST":
+                self.assertEqual(route.request.post_data_json, {"symbols": ["NSE_INDEX|Nifty 50"]})
+                running = True
+                route.fulfill(json={"started": True})
+            elif method == "DELETE":
+                running = False
+                route.fulfill(json={"stopped": True})
+            else:
+                # A connected stream for another symbol must not be shown as NIFTY live.
+                route.fulfill(json={"running": running, "connected": running,
+                                    "observations": {"OTHER": {"price": 999, "freshness_state": "live"},
+                                                     **observation}})
+
+        self.page.route("**/api/brokers/upstox/status", lambda route: route.fulfill(json={"connected": True}))
+        self.page.route("**/api/brokers/upstox/stream", stream_response)
+        self.page.route("**/api/broker-quote?**", lambda route: route.fulfill(json={
+            "configured": True, "provider": "upstox", "instrument_key": "NSE_INDEX|Nifty 50",
+            "price": 25300.0, "change_pct": 0.8,
+            "ohlc": {"open": 25200.0, "high": 25400.0, "low": 25100.0, "close": 25099.2},
+        }))
+        self.page.goto(f"{self.url}/nifty")
+        self.page.get_by_text("REST quote (display only)", exact=True).wait_for()
+        self.page.get_by_text("Change from prior close", exact=True).wait_for()
+        self.page.get_by_text("Close (as reported)", exact=True).wait_for()
+        self.page.get_by_text("Fresh NIFTY observation unavailable", exact=True).wait_for()
+        self.page.get_by_role("button", name="Start stream", exact=True).click()
+        self.page.get_by_role("button", name="Stop stream", exact=True).wait_for()
+        self.page.get_by_text("Fresh NIFTY observation unavailable", exact=True).wait_for()
+        key = "NSE_INDEX|Nifty 50"
+        observation[key] = {
+            "instrument": key, "source": "upstox", "price": 25301.0,
+            "source_ts": datetime.now(UTC).isoformat(), "freshness_state": "live", "is_simulated": False,
+        }
+        self.page.get_by_text("Fresh exchange tick · display only", exact=True).wait_for()
+        observation[key]["source_ts"] = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+        self.page.get_by_text("Fresh NIFTY observation unavailable", exact=True).wait_for()
+        self.page.get_by_role("button", name="Stop stream", exact=True).click()
+        self.page.get_by_role("button", name="Start stream", exact=True).wait_for()
+        self.assertIn("POST", calls)
+        self.assertIn("DELETE", calls)
+        self.assertEqual(self.page.get_by_text("Fresh exchange tick · display only", exact=True).count(), 0)
+        self.assertEqual(self.errors, [])
+
     def test_add_and_remove_holding(self):
         self.sign_up("money_user")
         self.page.goto(f"{self.url}/portfolio")
@@ -318,6 +377,38 @@ class PlaywrightSmokeTests(unittest.TestCase):
         self.page.wait_for_url("**/login**")
         self.page.wait_for_function(
             "caches.has('stock-tracker-ui-data').then((found) => !found)")
+
+    def test_nifty_preview_chart_rejects_invalid_bars_and_switches_renderers(self):
+        context = self.browser.new_context(service_workers="block")
+        self.addCleanup(context.close)
+        self.page = context.new_page()
+        self.page.set_default_timeout(60_000)
+        self.page.on("pageerror", lambda exc: self.errors.append(str(exc)))
+        self.sign_up("nifty_chart_preview")
+        self.page.goto(f"{self.url}/nifty")
+        self.page.get_by_role("button", name="Pro Chart (preview)", exact=True).click()
+        chart = self.page.get_by_role("img", name="NIFTY interactive financial chart")
+        chart.wait_for()
+
+        def malformed_history(route):
+            frame = {"open": 100, "high": 103, "low": 99, "close": 102}
+            route.fulfill(json={"series": [
+                {"date": "2026-12-30", **frame},
+                {"date": "not-a-date", **frame},
+                {"date": "2026-12-29", **frame},
+                {"date": "2026-12-28", "close": 101},
+                {"date": "2026-12-30", **frame},
+            ]})
+
+        self.page.route("**/api/stocks/NIFTY/history?range=1D&format=ohlc&agg=day", malformed_history)
+        self.page.get_by_role("button", name="1D", exact=True).click()
+        self.page.get_by_text("Skipped 4 invalid or duplicate bars.", exact=True).wait_for()
+        self.page.get_by_role("button", name="Line", exact=True).click()
+        self.page.get_by_text("Skipped 3 invalid or duplicate bars.", exact=True).wait_for()
+        self.page.get_by_role("button", name="6M", exact=True).click()
+        self.page.get_by_role("button", name="Classic", exact=True).click()
+        self.page.locator('canvas[aria-label="NIFTY price chart"]').wait_for()
+        self.assertEqual(self.errors, [])
 
 
 if __name__ == "__main__":
