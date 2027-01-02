@@ -85,7 +85,10 @@ export default function Nifty() {
   }, [chain]);
   const expiries: string[] = chain.expiries ?? (chain.expiry ? [chain.expiry] : []);
   const breadth = useApi("/api/market-breadth?market=IN");
-  const researchQ = useApi("/api/nifty/research-ux");
+  const [replayDate, setReplayDate] = useState("");
+  const [replayStep, setReplayStep] = useState("15");
+  const replayQuery = qs({ date: replayDate, step_minutes: replayStep === "15" ? null : replayStep });
+  const researchQ = useApi(`/api/nifty/research-ux${replayQuery ? "?" + replayQuery : ""}`);
   const series: Bar[] = history.data?.series ?? NONE;
   const lines = useMemo(() => [{ values: smaValues(series.map((p) => p.close), 50), color: "#388bfd", label: "SMA50" }], [series]);
   return (
@@ -192,6 +195,22 @@ export default function Nifty() {
             ))}
           </div>
         )}</Async>
+        <div className="flex flex-wrap gap-3 items-end">
+          <label className="text-sm">Replay session (IST)
+            <input type="date" aria-label="Replay session date" value={replayDate}
+              onChange={(e) => setReplayDate(e.target.value)}
+              className="block rounded-md border bg-background px-2 py-1" />
+          </label>
+          <label className="text-sm">Replay interval
+            <select aria-label="Replay interval" value={replayStep}
+              onChange={(e) => setReplayStep(e.target.value)}
+              className="block rounded-md border bg-background px-2 py-1">
+              <option value="5">5 minutes</option>
+              <option value="15">15 minutes</option>
+            </select>
+          </label>
+          <Button variant="outline" onClick={() => setReplayDate("")}>Today (IST)</Button>
+        </div>
         <Async q={researchQ} rows={2}>{(d) => (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-muted-foreground">
             <div className="rounded-lg border p-3 space-y-1">
@@ -208,6 +227,18 @@ export default function Nifty() {
                 <Badge variant="warning">{d.champion_challenger?.status ?? "BLOCKED"}</Badge>
               </div>
               <p>{d.replay?.label ?? "Historical Replay (Research Only)"}: {d.replay?.status ?? "unavailable"}</p>
+              <p>Session: {d.replay?.session_date ?? "—"} · {d.replay?.step_minutes ?? 15} minute origins</p>
+              <p>Not live or evaluation evidence. Missing verified features and options require abstention.</p>
+              {Array.isArray(d.replay?.steps) && d.replay.steps.length > 0 ? (
+                <div className="max-h-64 overflow-auto">
+                  <DataTable rows={d.replay.steps as Json[]} rowKey={(r) => r.origin_ts} columns={[
+                    { head: "Origin (IST)", cell: (r) => String(r.origin_ts).slice(11, 16) },
+                    { head: "Result", cell: (r) => r.classification },
+                    { head: "Bars", cell: (r) => r.known_bar_count },
+                    { head: "Reason", cell: (r) => r.reason ?? "—" },
+                  ]} />
+                </div>
+              ) : <p>No eligible cached steps for this session.</p>}
               <p>Matched origins: {d.champion_challenger?.matched_origins ?? 0} · Baseline delta: {d.champion_challenger?.baseline_delta_pts ?? "—"}</p>
             </div>
           </div>

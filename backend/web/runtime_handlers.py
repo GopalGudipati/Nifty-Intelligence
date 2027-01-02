@@ -4384,27 +4384,41 @@ def register_runtime_handlers(app, ctx):
         uid = current_user_id()
         now_ist = datetime.now(IST)
         today_str = now_ist.date().isoformat()
-        bars_5m = ctx.store.load_upstox_history(uid, NIFTY_SPOT_INSTRUMENT, '5minute', today_str, today_str)
-        bars_5m = completed_cache_bars(bars_5m, timeframe='5minute', origin=now_ist)
-        if bars_5m:
-            # Options are required but no eligible snapshot is connected, so
-            # replay exposes known-bar coverage and must abstain at every origin.
-            replay_data = replay_session(session_date=today_str, candles=bars_5m,
-                                         derivatives=[], step_minutes=15)
-            replay_out = {
-                'status': replay_data['status'],
-                'is_live_evidence': False,
-                'label': 'Historical Replay (Research Only)',
-                'steps': [step for step in replay_data['steps']
-                          if datetime.fromisoformat(step['origin_ts']) <= now_ist][:10],
-            }
-        else:
-            replay_out = {
-                'status': 'unavailable',
-                'is_live_evidence': False,
-                'label': 'Historical Replay (Research Only)',
-                'steps': [],
-            }
+        session_date = request.args.get('date', today_str)
+        step = request.args.get('step_minutes', '15')
+        try:
+            selected_day = date.fromisoformat(session_date)
+        except ValueError:
+            return jsonify(error='date must be YYYY-MM-DD'), 400
+        if selected_day.isoformat() != session_date or selected_day > now_ist.date():
+            return jsonify(error='date must be YYYY-MM-DD and not in the future'), 400
+        if step not in ('5', '15'):
+            return jsonify(error='step_minutes must be 5 or 15'), 400
+
+        def cached_session(day):
+            rows = ctx.store.load_upstox_history(uid, NIFTY_SPOT_INSTRUMENT, '5minute', day, day)
+            return completed_cache_bars(rows, timeframe='5minute', origin=now_ist)
+
+        replay_bars = cached_session(session_date)
+        # Keep the current explanation distinct from a selected historical session.
+        bars_5m = replay_bars if session_date == today_str else cached_session(today_str)
+        replay_out = {
+            'status': 'unavailable',
+            'is_live_evidence': False,
+            'is_evaluation_evidence': False,
+            'label': 'Historical Replay (Research Only)',
+            'session_date': session_date,
+            'step_minutes': int(step),
+            'data_label': 'real_historical_replay',
+            'steps': [],
+        }
+        if replay_bars:
+            # A cached OHLC path cannot replace verified per-origin options/features.
+            replay_data = replay_session(session_date=session_date, candles=replay_bars,
+                                         derivatives=[], step_minutes=int(step))
+            visible_steps = [item for item in replay_data['steps']
+                             if datetime.fromisoformat(item['origin_ts']) <= now_ist]
+            replay_out.update(status=replay_data['status'], steps=visible_steps)
 
         return jsonify(
             version=MODEL_VERSION,
