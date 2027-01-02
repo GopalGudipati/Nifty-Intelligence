@@ -139,6 +139,10 @@ def check_stream_readiness(
     # Re-read AFTER all REST calls. An old initial snapshot cannot pass.
     spot = snapshot().get("observations", {}).get(NIFTY_SPOT_INSTRUMENT, {})
     result = validate_nifty_readiness(spot, chain, session, now=clock())
+    # This endpoint calls the REST chain adapter, not a timestamped option-leg
+    # adapter. Even incorrectly marked REST data cannot confer live eligibility.
+    if result.get("data_valid"):
+        result = _blocked("REST option chain is display-only; field timestamps unverified")
     metadata = {name: chain.get(name) for name in ("underlying_instrument", "expiry", "source_ts",
                 "receive_ts", "timestamp_verified", "freshness_state", "display_only")}
     return {**result, "session": session, "option_chain": metadata}

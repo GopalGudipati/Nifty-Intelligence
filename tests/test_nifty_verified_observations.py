@@ -1,5 +1,7 @@
+import tempfile
 import unittest
 from datetime import UTC, datetime
+from pathlib import Path
 
 from backend.nifty_derivatives import capture_verified_spot_and_options
 from backend.nifty_feed import NIFTY_SPOT_INSTRUMENT
@@ -20,6 +22,13 @@ class TestNiftyVerifiedObservations(unittest.TestCase):
     def _valid_opt(self):
         return {
             "underlying_instrument": NIFTY_SPOT_INSTRUMENT,
+            "instrument_key": "NSE_FO|12345",
+            "field_provenance": {
+                field: {"instrument_key": "NSE_FO|12345", "source": "upstox",
+                        "timestamp_verified": True, "source_ts": "2026-12-30T06:30:02+00:00",
+                        "receive_ts": "2026-12-30T06:30:03+00:00"}
+                for field in ("ltp", "oi", "iv")
+            },
             "expiry": "2027-01-05",
             "strike": 25400.0,
             "leg": "CE",
@@ -62,6 +71,38 @@ class TestNiftyVerifiedObservations(unittest.TestCase):
         res2 = capture_verified_spot_and_options(self._valid_spot(), opt2, now=now)
         self.assertFalse(res2["ok"])
         self.assertEqual(res2["status"], "NO_SIGNAL")
+
+    def test_rejects_missing_identity_and_field_specific_provenance(self):
+        now = datetime(2026, 12, 30, 6, 30, 5, tzinfo=UTC)
+        for change in (
+            {"instrument_key": "NSE_EQ|12345"}, {"expiry": "2026-12-29"}, {"strike": 0},
+            {"field_provenance": {}}, {"display_only": True}, {"ltp": None},
+        ):
+            with self.subTest(change=change):
+                result = capture_verified_spot_and_options(self._valid_spot(), self._valid_opt() | change, now=now)
+                self.assertFalse(result["ok"])
+        opt = self._valid_opt()
+        opt["field_provenance"]["oi"]["source_ts"] = "2026-12-30T06:29:30+00:00"
+        self.assertFalse(capture_verified_spot_and_options(self._valid_spot(), opt, now=now)["ok"])
+        opt = self._valid_opt()
+        opt["field_provenance"]["iv"]["instrument_key"] = "NSE_FO|99999"
+        self.assertFalse(capture_verified_spot_and_options(self._valid_spot(), opt, now=now)["ok"])
+
+    def test_runtime_readiness_and_derivatives_routes_fail_closed(self):
+        from backend.app_runtime import create_app
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app = create_app(db_path=str(Path(tmp) / "obs.db"), start_live=False, auth_required=False)
+            client = app.test_client()
+            resp = client.post("/api/brokers/upstox/stream/readiness", json={})
+            self.assertEqual(resp.status_code, 200)
+            data = resp.get_json()
+            self.assertFalse(data["data_valid"])
+            self.assertEqual(data["classification"], "NO_SIGNAL")
+
+            deriv = client.get("/api/brokers/upstox/derivatives/snapshot?expiry=2027-01-05&origin=2027-01-01T04:30:00Z")
+            self.assertEqual(deriv.status_code, 200)
+            self.assertEqual(deriv.get_json()["status"], "unavailable")
 
 
 if __name__ == "__main__":

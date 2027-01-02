@@ -298,16 +298,47 @@ def capture_verified_spot_and_options(
             "status": "NO_SIGNAL",
             "reason": "options observation must include valid leg ('CE' or 'PE')",
         }
-    for field in ("ltp", "oi", "iv"):
-        val = options_obs.get(field)
-        if val is not None and (isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val)):
-            return {
-                "ok": False,
-                "status": "NO_SIGNAL",
-                "reason": f"non-finite options field: {field}",
-            }
+    reference = now or datetime.now(UTC)
 
-    gate = validate_nifty_live_inputs(spot_obs, options_obs, now=now)
+    def blocked(reason: str) -> dict:
+        return {"ok": False, "status": "NO_SIGNAL", "reason": reason}
+
+    try:
+        key = _option_key(options_obs.get("instrument_key"))
+        expiry = _upstox_date(options_obs.get("expiry"))
+        if reference.utcoffset() is None or expiry < reference.astimezone(IST).date():
+            return blocked("invalid or expired option contract")
+    except BrokerError:
+        return blocked("exact option instrument and expiry required")
+    if _number(options_obs.get("strike"), positive=True) is None:
+        return blocked("positive option strike required")
+    if options_obs.get("is_simulated") is not False or options_obs.get("display_only") is True:
+        return blocked("display-only or unverified option input")
+    provenance = options_obs.get("field_provenance")
+    if not isinstance(provenance, dict):
+        return blocked("option field provenance unavailable")
+    if _number(options_obs.get("ltp"), positive=True) is None:
+        return blocked("verified option last trade price required")
+    for field in ("ltp", "oi", "iv", "bid", "ask", "delta", "gamma", "theta", "vega"):
+        val = options_obs.get(field)
+        if val is None:
+            continue
+        if _number(val, nonnegative=field not in ("delta", "gamma", "theta", "vega")) is None:
+            return blocked(f"invalid options field: {field}")
+        evidence = provenance.get(field)
+        if (not isinstance(evidence, dict) or evidence.get("instrument_key") != key
+                or evidence.get("source") != "upstox" or evidence.get("timestamp_verified") is not True):
+            return blocked(f"unverified option field provenance: {field}")
+        # An option trade timestamp must not be assigned to independent fields.
+        # A validated adapter must supply field-specific observation evidence.
+        field_gate = validate_nifty_live_inputs(spot_obs, {
+            **options_obs, "source_ts": evidence.get("source_ts"),
+            "receive_ts": evidence.get("receive_ts"),
+        }, now=reference)
+        if not field_gate.get("data_valid"):
+            return blocked(f"ineligible option field timestamp: {field}")
+
+    gate = validate_nifty_live_inputs(spot_obs, options_obs, now=reference)
     if not gate.get("data_valid"):
         return {
             "ok": False,

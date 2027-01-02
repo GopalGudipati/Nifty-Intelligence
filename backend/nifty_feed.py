@@ -117,6 +117,8 @@ def validate_nifty_live_inputs(
             raise NiftyFeedError("spot and options observations are required")
         if options.get("underlying_instrument") != NIFTY_SPOT_INSTRUMENT:
             raise NiftyFeedError("options must reference NIFTY 50 underlying")
+        if options.get("display_only") is True:
+            raise NiftyFeedError("display-only option chain cannot enter live prediction")
         if options.get("timestamp_verified") is not True:
             raise NiftyFeedError("option-chain exchange observation timestamp is unverified")
         if options.get("is_simulated") or options.get("freshness_state") != "live":
