@@ -1,5 +1,14 @@
 # NIFTY Point-in-Time Official FII/DII Flows (#265)
 
+## Official source and usage
+NSE's [data list for research and analysis](https://nsearchives.nseindia.com/web/sites/default/files/inline-files/Data%20list%20under%20NSE%20Data%20Sharing%20Policy%20for%20Research%20and%20Analysis_20250728.pdf) identifies the [FII/FPI and DII trading activity report](https://www.nseindia.com/reports/fii-dii). The [institutional investors portal](https://data.nseindia.com/institutional-investors) distinguishes NSE-only and NSE+BSE+MSEI releases and identifies data as provisional, potentially revised. Use only the NSE cash-market series with INR crore units for this adapter.
+
+Consult the applicable [NSE Data Sharing and Usage Policy](https://betanseapi.nseindia.com/static/market-data/nse-data-policy) and account entitlement before collecting, retaining or redistributing the release. Public visibility is not proof of permission for automated acquisition. No scraper, bypass, credential or provider fetch is added. The portal was identified, but actual authorized history, release-level publication timestamps, and sample availability were not verified here. If they cannot be evidenced, mark the input unavailable rather than inferring timing from trade date or HTTP receipt. Preserve original authorized artifact bytes/hash and acquisition evidence privately for operator review.
+
 ## Summary
-- `normalize_fii_dii_flow(...)`: Normalizes official NSE cash-market FII/DII EOD records (`INR_CRORE`, `NSE_CASH`, `provisional`/`revised`, explicit `published_ts` & `ingested_at`, immutable `revision_id`, `freshness_state="eod"`).
-- `query_flows_as_of(...)`: Excludes any publication/revision with `published_ts > origin_ts` so backtests and live checks never peek at late revisions.
+- `normalize_fii_dii_flow(...)` accepts attested NSE cash-market FII/DII EOD records (INR crore, provisional/revised), canonical trade date, timezone-aware publication and ingestion timestamps in chronological order, finite numeric values and nonnegative gross flows. Supplied units or scope must match. Missing values stay null; when all three exist, net must reconcile with buy less sell within 0.02 crore (display rounding allowance). The metadata label is not authenticity proof; production remains ineligible.
+- Content-based revision IDs no longer change when the same publication is ingested twice. The query never rewrites original input records, including older stored IDs.
+- `query_flows_as_of(...)` requires both publication and ingestion at or before origin, selects the latest eligible publication per trade date and category, retains the earliest receipt for duplicate content, and fails closed on conflicting releases with the same timestamp. Empty days/no release remain absent; never treat the EOD flow as intraday real-time.
+
+## Verification / remaining acceptance
+Synthetic tests cover late ingestion, late revisions, duplicate ingestion, conflicting same-timestamp revisions, missing fields, malformed inputs, chronology and no-publication dates. Actual source authorization, official release evidence and historical coverage, finance review, storage parity and end-to-end integration remain outstanding. No storage or model migration, no network requests. Revert the scoped commit to roll back.

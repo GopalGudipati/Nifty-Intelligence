@@ -2,9 +2,9 @@
 
 import sqlite3
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from backend.nifty_evaluation import evaluate_prediction_outcome, get_daily_digest
+from backend.nifty_evaluation import evaluate_prediction_outcome
 from backend.nifty_workflow import IST, MODEL_VERSION
 
 
@@ -56,6 +56,7 @@ def generate_post_market_health_report(
     db_path: str,
     *,
     ist_date: str,
+    user_id: int | None = None,
     now_ist: datetime | None = None,
     is_holiday: bool = False,
     schedule_after_hm: tuple[int, int] = (15, 35),
@@ -87,24 +88,49 @@ def generate_post_market_health_report(
             "scheduled_after": cutoff.isoformat(),
         }
 
-    digest = get_daily_digest(db_path, ist_date)
-    conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
-    try:
-        rows = conn.execute(
-            "SELECT classification, idempotency_key FROM nifty_prediction_snapshots WHERE origin_ts LIKE ?",
-            (f"{ist_date}%",),
-        ).fetchall()
-    finally:
-        conn.close()
+    # Legacy snapshots have no owner and cannot appear in any tenant report.
+    # SQLite timestamps may have different UTC offsets, so select a bounded date
+    # window, then compare the timezone-normalized IST date.
+    rows = []
+    if isinstance(user_id, int) and not isinstance(user_id, bool) and user_id >= 0:
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            candidates = conn.execute(
+                "SELECT classification, source, origin_ts FROM nifty_engine_forecasts "
+                "WHERE user_id = ? AND origin_ts >= ? AND origin_ts < ?",
+                (user_id, (target_day - timedelta(days=1)).isoformat(),
+                 (target_day + timedelta(days=2)).isoformat()),
+            ).fetchall()
+        finally:
+            conn.close()
+        for row in candidates:
+            try:
+                origin = datetime.fromisoformat(row["origin_ts"])
+                if origin.utcoffset() is not None and origin.astimezone(IST).date() == target_day and origin <= ref_now:
+                    rows.append(row)
+            except (TypeError, ValueError, OverflowError):
+                continue
 
     no_signal = sum(1 for r in rows if r["classification"] == "NO_SIGNAL")
-    sim_count = sum(1 for r in rows if str(r["idempotency_key"]).startswith("sim:"))
-    replay_count = sum(1 for r in rows if str(r["idempotency_key"]).startswith("replay:"))
-    real_count = len(rows) - sim_count - replay_count
+    # A source label is not a verified origin/outcome pair. Until the live
+    # provenance and evaluation contract is connected, no record counts as real.
+    real_count = 0
+    sim_count = sum(1 for r in rows if str(r["source"] or "").lower() == "simulated")
+    replay_count = sum(1 for r in rows if str(r["source"] or "").lower() == "replay")
+    unverified_count = len(rows) - sim_count - replay_count
+    digest = {
+        "ist_date": ist_date,
+        "total_requests": len(rows),
+        "correct_directional": None,
+        "incorrect_directional": None,
+        "avg_mfe_pts": None,
+        "avg_mae_pts": None,
+        "accuracy_status": "BLOCKED_UNVERIFIED_PROVENANCE",
+    }
 
     return {
-        "report_version": "nifty-daily-health-v1",
+        "report_version": "nifty-daily-health-v2",
         "ist_date": ist_date,
         "status": "READY" if rows else "UNAVAILABLE",
         "research_only": True,
@@ -116,23 +142,25 @@ def generate_post_market_health_report(
             "real": real_count,
             "simulated": sim_count,
             "replay": replay_count,
+            "unverified": unverified_count,
         },
         "health": {
-            "live_data_eligible": real_count > 0 and reconnect_incidents == 0,
+            "live_data_eligible": False,
             "reconnect_incidents": int(reconnect_incidents),
             "latency_p95_ms": latency_p95_ms,
         },
-        "sample_limitations": "Unavailable or low sample counts are not promoted." if len(rows) < 20 else "None",
+        "sample_limitations": "Live provenance and matched outcomes are unverified; no accuracy or promotion claim.",
     }
 
 
 def register_nifty_daily_report_job(job_queue, db_path: str) -> None:
     """Register idempotent post-market daily health report handler on JobQueue."""
-    def _handler(payload: dict, progress) -> dict:
+    def _handler(payload: dict, progress, owner_id: int) -> dict:
         progress(1, 2)
         res = generate_post_market_health_report(
             db_path,
             ist_date=str(payload["ist_date"]),
+            user_id=owner_id,
             is_holiday=bool(payload.get("is_holiday", False)),
             reconnect_incidents=int(payload.get("reconnect_incidents", 0)),
             latency_p95_ms=payload.get("latency_p95_ms"),
@@ -140,5 +168,5 @@ def register_nifty_daily_report_job(job_queue, db_path: str) -> None:
         progress(2, 2)
         return res
 
-    job_queue.register("nifty_daily_health_report", _handler)
+    job_queue.register("nifty_daily_health_report", _handler, pass_owner=True)
 

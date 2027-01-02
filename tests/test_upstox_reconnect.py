@@ -1,5 +1,8 @@
+import tempfile
 import unittest
+from pathlib import Path
 
+from backend.app_runtime import create_app
 from backend.upstox_live import BoundedReconnectController
 
 
@@ -31,6 +34,16 @@ class TestUpstoxReconnect(unittest.TestCase):
         gen2 = ctrl.start_generation()
         self.assertIsNone(ctrl.next_delay(gen1))  # old generation callback blocked
         self.assertIsNotNone(ctrl.next_delay(gen2))
+
+    def test_stream_reconcile_route_fails_closed_when_unstarted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = create_app(db_path=str(Path(tmp) / "recon.db"), start_live=False, auth_required=False)
+            client = app.test_client()
+            st = client.get("/api/brokers/upstox/stream")
+            self.assertEqual(st.status_code, 200)
+            self.assertFalse(st.get_json()["running"])
+            rec = client.post("/api/brokers/upstox/stream/reconcile", json={"interval": "5minute"})
+            self.assertEqual(rec.status_code, 409)
 
 
 if __name__ == "__main__":

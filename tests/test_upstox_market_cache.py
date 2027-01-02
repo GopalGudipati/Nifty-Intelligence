@@ -3,6 +3,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from backend.app_runtime import create_app
 from backend.db import Store
 from backend.upstox_history import forecast_from_authorized_history, load_authorized_nifty_series
 
@@ -65,6 +66,18 @@ class TestUpstoxMarketCache(unittest.TestCase):
             self.assertEqual(res["freshness_state"], "eod")
             self.assertTrue(res["real"])
             self.assertEqual(len(res["predictions"]), 4)
+
+    def test_api_prediction_source_upstox_wiring_and_no_simulated_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = str(Path(tmp) / "api.db")
+            app = create_app(db_path=db_path, start_live=False, auth_required=False)
+            client = app.test_client()
+            resp = client.get("/api/stocks/NIFTY/prediction?source=upstox")
+            self.assertEqual(resp.status_code, 200)
+            data = resp.get_json()
+            self.assertEqual(data["classification"], "NO_SIGNAL")
+            self.assertEqual(data["source"], "upstox")
+            self.assertEqual(data["predictions"], [])
 
 
 if __name__ == "__main__":
