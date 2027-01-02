@@ -1901,9 +1901,9 @@ def register_runtime_handlers(app, ctx):
         if horizon not in HORIZONS:
             return (jsonify(error=f'horizon must be one of {list(HORIZONS)}'), 400)
         if request.args.get('source', '').lower() == 'upstox' and sym == 'NIFTY':
+            from backend.brokerdata import BrokerAuthError
             from backend.nifty_feed import NIFTY_SPOT_INSTRUMENT
             from backend.nifty_workflow import IST
-            from backend.brokerdata import BrokerAuthError
             from backend.upstox_history import forecast_from_authorized_history, research_abstention
 
             uid = current_user_id()
