@@ -4374,6 +4374,27 @@ def register_runtime_handlers(app, ctx):
             + ([] if has_observed else ['no_eligible_bars_at_origin']),
         )
 
+    @app.post('/api/nifty/research-capture')
+    def api_nifty_research_capture():
+        from backend.brokerdata import BrokerInputError
+        from backend.nifty_feature_store import capture_current_research_features
+
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or set(data) - {'horizon', 'interval', 'expiry'}:
+            return jsonify(error='only horizon, interval and optional expiry are accepted'), 400
+        horizon, interval, expiry = data.get('horizon'), data.get('interval'), data.get('expiry', 'NONE')
+        if not all(isinstance(value, str) for value in (horizon, interval, expiry)):
+            return jsonify(error='horizon, interval and expiry must be strings'), 400
+        try:
+            report = capture_current_research_features(
+                ctx.store, current_user_id(), horizon=horizon, interval=interval, expiry=expiry,
+                now=datetime.now(UTC))
+        except BrokerInputError:
+            return jsonify(error='invalid research capture request'), 400
+        except ValueError:
+            return jsonify(error='research capture conflict; original data retained'), 409
+        return jsonify(report)
+
     @app.get('/api/nifty/research-ux')
     def api_nifty_research_ux():
         from backend.nifty_cache_view import completed_cache_bars

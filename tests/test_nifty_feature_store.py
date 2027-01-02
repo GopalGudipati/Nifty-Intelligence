@@ -11,6 +11,7 @@ from backend.nifty_feature_store import (
     FeatureStoreError,
     build_coverage_report,
     build_point_in_time_features,
+    capture_current_research_features,
     export_research_dataset,
     join_store_features_for_origin,
 )
@@ -195,3 +196,48 @@ class TestNiftyFeatureStore(unittest.TestCase):
             self.assertEqual(loaded_u2, [])
             cov = build_coverage_report(saved)
             self.assertIn("intraday", cov["by_horizon"])
+
+    def test_current_capture_preserves_missing_and_private_origin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(str(Path(tmp) / "capture.db"))
+            now = datetime(2025, 1, 10, 10, 0, tzinfo=IST)
+            result = capture_current_research_features(
+                store, 7, horizon="intraday", interval="5minute", now=now,
+            )
+            self.assertEqual(result["origin"], now.astimezone(UTC).isoformat())
+            self.assertEqual(result["classification"], "NO_SIGNAL")
+            self.assertEqual(result["available"], 0)
+            self.assertGreater(result["missing"], 0)
+            self.assertFalse(result["is_evaluation_evidence"])
+            records = store.load_nifty_feature_records(
+                7, NIFTY_SPOT_INSTRUMENT, "intraday", result["origin"], result["origin"]
+            )
+            self.assertEqual(len(records), result["records"])
+            self.assertEqual(store.load_nifty_feature_records(
+                8, NIFTY_SPOT_INSTRUMENT, "intraday", result["origin"], result["origin"]), [])
+            # Capture a warmed-up private cache at the actual later origin.
+            start = datetime(2025, 1, 10, 9, 15, tzinfo=IST)
+            rows = []
+            for idx in range(30):
+                stamp = start + timedelta(minutes=idx * 5)
+                rows.append({
+                    "date": stamp.astimezone(UTC).isoformat(),
+                    "session_date": stamp.date().isoformat(), "candle_start": stamp.isoformat(),
+                    "open": 24000.0 + idx, "high": 24002.0 + idx,
+                    "low": 23999.0 + idx, "close": 24001.0 + idx, "volume": 0,
+                })
+            later = datetime(2025, 1, 10, 12, 0, tzinfo=IST)
+            store.save_upstox_history(7, NIFTY_SPOT_INSTRUMENT, "5minute", rows, later.isoformat())
+            captured = capture_current_research_features(
+                store, 7, horizon="intraday", interval="5minute", now=later,
+            )
+            self.assertGreater(captured["available"], 0)
+            self.assertFalse(captured["complete_feature_bundle_verified"])
+            self.assertFalse(captured["is_live_evidence"])
+            self.assertEqual(captured["classification"], "NO_SIGNAL")
+            with self.assertRaises(FeatureStoreError):
+                capture_current_research_features(store, 7, horizon="1d", interval="5minute", now=now)
+            with self.assertRaises(FeatureStoreError):
+                capture_current_research_features(
+                    store, 7, horizon="intraday", interval="5minute", expiry="2025-01-01", now=now,
+                )

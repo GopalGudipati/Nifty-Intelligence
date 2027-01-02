@@ -81,3 +81,22 @@ class TestNiftyResearchUxApi(unittest.TestCase):
 
             for query in ("date=invalid", "date=20240102", "date=9999-12-31", "step_minutes=10"):
                 self.assertEqual(client.get(f"/api/nifty/research-ux?{query}").status_code, 400)
+
+    def test_capture_rejects_client_origin_and_user_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = create_app(db_path=str(Path(tmp) / "capture.db"), start_live=False, auth_required=False)
+            client = app.test_client()
+            path = "/api/nifty/research-capture"
+            with patch("backend.web.runtime_handlers.current_user_id", return_value=9), patch(
+                "backend.nifty_feature_store.capture_current_research_features",
+                return_value={"status": "unavailable", "is_evaluation_evidence": False},
+            ) as capture:
+                payload = {"horizon": "intraday", "interval": "5minute"}
+                self.assertEqual(client.post(path, json={**payload, "origin": "2024-01-01"}).status_code, 400)
+                self.assertEqual(client.post(path, json={**payload, "user_id": 99}).status_code, 400)
+                capture.assert_not_called()
+                result = client.post(path, json=payload)
+                self.assertEqual(result.status_code, 200)
+                self.assertFalse(result.get_json()["is_evaluation_evidence"])
+                self.assertEqual(capture.call_args.args[1], 9)
+                self.assertIsNotNone(capture.call_args.kwargs["now"].utcoffset())
