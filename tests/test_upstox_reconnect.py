@@ -1,9 +1,11 @@
 import tempfile
 import unittest
+from datetime import UTC, datetime
+from types import SimpleNamespace
 from pathlib import Path
 
 from backend.app_runtime import create_app
-from backend.upstox_live import BoundedReconnectController
+from backend.upstox_live import BoundedReconnectController, reconnect_http_status, reconciliation_update
 
 
 class TestUpstoxReconnect(unittest.TestCase):
@@ -34,6 +36,29 @@ class TestUpstoxReconnect(unittest.TestCase):
         gen2 = ctrl.start_generation()
         self.assertIsNone(ctrl.next_delay(gen1))  # old generation callback blocked
         self.assertIsNotNone(ctrl.next_delay(gen2))
+
+    def test_http_success_does_not_prove_coverage(self):
+        now = datetime(2026, 12, 28, tzinfo=UTC)
+        for response in (
+            {"http_status": 200, "status": "complete", "coverage_verified": False},
+            {"http_status": 429, "status": "blocked", "coverage_verified": True},
+            {"http_status": 200, "status": "complete"},
+        ):
+            update = reconciliation_update(response, interval="5minute", now=now)
+            self.assertTrue(update["reconcile_pending"])
+            self.assertFalse(update["last_reconcile"]["coverage_verified"])
+        verified = reconciliation_update({"http_status": 200, "coverage_verified": True},
+                                         interval="5minute", now=now)
+        self.assertFalse(verified["reconcile_pending"])
+
+    def test_explicit_provider_status_and_jitter_cap(self):
+        self.assertEqual(reconnect_http_status(SimpleNamespace(status_code=429)), 429)
+        self.assertEqual(reconnect_http_status(SimpleNamespace(status=401)), 401)
+        self.assertIsNone(reconnect_http_status(ValueError("401")))
+        ctrl = BoundedReconnectController(max_attempts=2, base_delay_seconds=5, max_delay_seconds=6)
+        gen = ctrl.start_generation()
+        self.assertEqual(ctrl.next_delay(gen, jitter_seconds=2), 6)
+        self.assertEqual(ctrl.next_delay(gen, jitter_seconds=2), 6)
 
     def test_stream_reconcile_route_fails_closed_when_unstarted(self):
         with tempfile.TemporaryDirectory() as tmp:

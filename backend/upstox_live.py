@@ -290,4 +290,25 @@ class BoundedReconnectController:
             if http_status == 429:
                 delay = min(self.max_delay_seconds, max(delay, 15.0))
             self._attempts += 1
-            return round(delay + max(0.0, min(jitter_seconds, 2.0)), 3)
+            return round(min(self.max_delay_seconds, delay + max(0.0, min(jitter_seconds, 2.0))), 3)
+
+
+def reconnect_http_status(error: object) -> int | None:
+    """Use explicit HTTP status metadata, never infer auth from error text."""
+    for name in ("status", "status_code"):
+        value = getattr(error, name, None)
+        if type(value) is int and value in (401, 403, 429):
+            return value
+    return None
+
+
+def reconciliation_update(result: dict, *, interval: str, now: datetime) -> dict:
+    """A successful HTTP response alone is not proof of reconciled coverage."""
+    verified = result.get("http_status") == 200 and result.get("coverage_verified") is True
+    return {
+        "reconcile_pending": not verified,
+        "last_reconcile": {
+            "at": now.isoformat(), "interval": interval, "status": result.get("status"),
+            "coverage_verified": verified,
+        },
+    }
