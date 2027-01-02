@@ -1,11 +1,11 @@
 import tempfile
 import unittest
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from pathlib import Path
+from types import SimpleNamespace
 
 from backend.app_runtime import create_app
-from backend.upstox_live import BoundedReconnectController, reconnect_http_status, reconciliation_update
+from backend.upstox_live import BoundedReconnectController, reconciliation_update, reconnect_http_status
 
 
 class TestUpstoxReconnect(unittest.TestCase):
