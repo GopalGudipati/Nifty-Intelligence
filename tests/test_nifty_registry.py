@@ -28,13 +28,26 @@ class TestNiftyRegistry(unittest.TestCase):
                 feature_version="f1", dataset_version="d1", cutoff_ts="2026-02-01T00:00:00Z",
                 embargo_steps=1, champion_records=champ, challenger_records=chall, min_samples=40, store=store,
             )
-            self.assertEqual(ship["decision"], "SHIP")
+            self.assertEqual(ship["decision"], "BLOCKED")
+            self.assertEqual(ship["metric_gate"], "PASS")
+            self.assertFalse(ship["is_evaluation_evidence"])
+            self.assertFalse(ship["shadow_authorized"])
             self.assertFalse(ship["production_promoted"])
             self.assertEqual(store.load_nifty_experiment("exp-ship"), ship)
             self.assertFalse(store.save_nifty_experiment(ship))
             with self.assertRaises(ValueError):
                 store.save_nifty_experiment({**ship, "decision": "REJECT"})
             self.assertEqual(store.load_nifty_experiment("exp-ship"), ship)
+
+        abstained = [{"origin": f"origin-{i}", "abstained": True} for i in range(40)]
+        unavailable = register_champion_challenger_experiment(
+            experiment_id="exp-unavailable", champion_version="v1", challenger_version="v2",
+            feature_version="f1", dataset_version="d1", cutoff_ts="2026-02-01T00:00:00Z",
+            embargo_steps=1, champion_records=abstained, challenger_records=abstained,
+        )
+        self.assertEqual(unavailable["decision"], "BLOCKED")
+        self.assertEqual(unavailable["metric_gate"], "BLOCKED")
+        self.assertEqual(unavailable["matched_evaluated_origins"], 0)
 
         with self.assertRaises(RegistryError):
             register_champion_challenger_experiment(

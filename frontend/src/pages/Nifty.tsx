@@ -85,6 +85,14 @@ export default function Nifty() {
   }, [chain]);
   const expiries: string[] = chain.expiries ?? (chain.expiry ? [chain.expiry] : []);
   const breadth = useApi("/api/market-breadth?market=IN");
+  const [backfillFrom, setBackfillFrom] = useState("");
+  const [backfillTo, setBackfillTo] = useState("");
+  const [backfillInterval, setBackfillInterval] = useState("5minute");
+  const [backfillOffset, setBackfillOffset] = useState<number | null>(0);
+  const [backfillBusy, setBackfillBusy] = useState(false);
+  const [backfillStatus, setBackfillStatus] = useState("");
+  const [captureHorizon, setCaptureHorizon] = useState("intraday");
+  const [captureInterval, setCaptureInterval] = useState("5minute");
   const [replayDate, setReplayDate] = useState("");
   const [replayStep, setReplayStep] = useState("15");
   const replayQuery = qs({ date: replayDate, step_minutes: replayStep === "15" ? null : replayStep });
@@ -195,6 +203,84 @@ export default function Nifty() {
             ))}
           </div>
         )}</Async>
+        <div className="rounded-lg border p-3 space-y-2">
+          <p className="text-sm font-medium">Populate NIFTY private cache</p>
+          <p className="text-xs text-muted-foreground">Connect Upstox first. Select prior dates (weekly ranges must run Monday to Sunday). Each click requests a bounded page for NIFTY only; verified constituent membership must be collected separately.</p>
+          <div className="flex flex-wrap gap-3 items-end">
+            <label className="text-sm">From (IST)
+              <input type="date" aria-label="Backfill from date" value={backfillFrom} disabled={backfillBusy}
+                onChange={(e) => { setBackfillFrom(e.target.value); setBackfillOffset(0); setBackfillStatus(""); }}
+                className="block rounded-md border bg-background px-2 py-1" />
+            </label>
+            <label className="text-sm">To (IST)
+              <input type="date" aria-label="Backfill to date" value={backfillTo} disabled={backfillBusy}
+                onChange={(e) => { setBackfillTo(e.target.value); setBackfillOffset(0); setBackfillStatus(""); }}
+                className="block rounded-md border bg-background px-2 py-1" />
+            </label>
+            <label className="text-sm">Cache interval
+              <select aria-label="Backfill interval" value={backfillInterval} disabled={backfillBusy}
+                onChange={(e) => { setBackfillInterval(e.target.value); setBackfillOffset(0); setBackfillStatus(""); }}
+                className="block rounded-md border bg-background px-2 py-1">
+                <option value="5minute">5 minutes</option>
+                <option value="15minute">15 minutes</option>
+                <option value="day">Daily</option>
+                <option value="week">Weekly</option>
+              </select>
+            </label>
+            <Button variant="outline" disabled={!upstoxConnected || !backfillFrom || !backfillTo || backfillFrom > backfillTo || backfillOffset === null || backfillBusy}
+              onClick={async () => {
+                setBackfillBusy(true);
+                setBackfillStatus("");
+                try {
+                  const result = await api.post("/api/brokers/upstox/candles/backfill", {
+                    instrument_keys: ["NSE_INDEX|Nifty 50"], interval: backfillInterval,
+                    from: backfillFrom, to: backfillTo, offset: backfillOffset,
+                  });
+                  const next = result.next_offset;
+                  if (next !== null && (typeof next !== "number" || !Number.isInteger(next) || backfillOffset === null || next <= backfillOffset)) {
+                    setBackfillStatus("Unexpected backfill response. No automatic retry; check provider status.");
+                    return;
+                  }
+                  setBackfillOffset(next);
+                  setBackfillStatus(next === null ? "Requested pages finished; actual coverage remains unverified." : "Page finished. Continue with the next page when ready.");
+                } catch {
+                  setBackfillStatus("Backfill stopped. Check credentials, provider limits or conflicts before retrying; no automatic retry.");
+                } finally {
+                  setBackfillBusy(false);
+                }
+              }}>{backfillBusy ? "Requesting…" : backfillOffset === null ? "Pages finished" : backfillOffset > 0 ? "Continue backfill" : "Backfill NIFTY"}</Button>
+          </div>
+          {backfillStatus && <p role="status" className="text-xs text-muted-foreground">{backfillStatus}</p>}
+        </div>
+        <div className="rounded-lg border p-3 space-y-2">
+          <p className="text-sm font-medium">Collect current research features</p>
+          <p className="text-xs text-muted-foreground">Save the currently available private Upstox cache at the server's current time. This captures cache-based technical and available derivative features only, not a complete verified feature bundle. It does not fetch candles, generate forecasts, or count toward live validation.</p>
+          <div className="flex flex-wrap gap-3 items-end">
+            <label className="text-sm">Capture horizon
+              <select aria-label="Capture horizon" value={captureHorizon} onChange={(e) => setCaptureHorizon(e.target.value)}
+                className="block rounded-md border bg-background px-2 py-1">
+                <option value="intraday">Intraday</option>
+                <option value="1d">1 day</option>
+                <option value="5d">5 days</option>
+                <option value="20d">20 days</option>
+              </select>
+            </label>
+            {captureHorizon === "intraday" && <label className="text-sm">Capture interval
+              <select aria-label="Capture interval" value={captureInterval} onChange={(e) => setCaptureInterval(e.target.value)}
+                className="block rounded-md border bg-background px-2 py-1">
+                <option value="5minute">5 minutes</option>
+                <option value="15minute">15 minutes</option>
+              </select>
+            </label>}
+            <Action run={async () => {
+              const result = await api.post("/api/nifty/research-capture", {
+                horizon: captureHorizon, interval: captureHorizon === "intraday" ? captureInterval : "day",
+                expiry: chain.expiry ?? "NONE",
+              });
+              return `Research snapshot: ${result.available} available, ${result.missing} missing. Not evaluation evidence.`;
+            }}>Capture now</Action>
+          </div>
+        </div>
         <div className="flex flex-wrap gap-3 items-end">
           <label className="text-sm">Replay session (IST)
             <input type="date" aria-label="Replay session date" value={replayDate}

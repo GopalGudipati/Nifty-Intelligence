@@ -6,7 +6,8 @@ import hashlib
 import json
 import math
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from backend.brokerdata import BrokerInputError
 from backend.db import Store
@@ -267,6 +268,52 @@ def join_store_features_for_origin(
     )
     store.save_nifty_feature_records(user_id, [asdict(rec) for rec in records])
     return records
+
+
+def capture_current_research_features(
+    store: Store, user_id: int, *, horizon: str, interval: str, expiry: str = "NONE",
+    now: datetime | None = None,
+) -> dict:
+    """Persist a prospective private cache snapshot with the server's actual origin.
+
+    Not a live observation, a verified evaluation row, or a forecast. Operators
+    must populate the authorized cache separately; missing inputs are retained.
+    """
+    if horizon not in ALLOWED_HORIZONS:
+        raise FeatureStoreError("feature_store: unsupported horizon")
+    allowed = ("5minute", "15minute") if horizon == "intraday" else ("day",)
+    if interval not in allowed:
+        raise FeatureStoreError("feature_store: unsupported interval for horizon")
+    reference = now or datetime.now(UTC)
+    if reference.utcoffset() is None:
+        raise FeatureStoreError("feature_store: capture clock must include timezone")
+    today = reference.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    if expiry != "NONE":
+        try:
+            expiry_date = date.fromisoformat(expiry)
+        except (TypeError, ValueError) as exc:
+            raise FeatureStoreError("feature_store: expiry must be YYYY-MM-DD") from exc
+        if expiry_date.isoformat() != expiry or expiry_date < today:
+            raise FeatureStoreError("feature_store: expiry must be a current or future canonical date")
+    # Inclusive windows remain within the existing bounded cache adapter.
+    days = 28 if horizon == "intraday" else 364
+    origin = reference.astimezone(UTC).isoformat()
+    records = join_store_features_for_origin(
+        store, user_id, origin=origin, horizon=horizon,
+        instrument="NSE_INDEX|Nifty 50", interval=interval,
+        from_date=(today - timedelta(days=days - 1)).isoformat(),
+        to_date=today.isoformat(), expiry=expiry, now=reference,
+    )
+    available = sum(rec.value is not None for rec in records)
+    return {
+        "origin": origin, "horizon": horizon, "interval": interval,
+        "status": "research_only" if available else "unavailable",
+        "records": len(records), "available": available, "missing": len(records) - available,
+        "is_evaluation_evidence": False, "is_live_evidence": False,
+        "orders_allowed": False, "classification": "NO_SIGNAL",
+        "complete_feature_bundle_verified": False,
+        "limitations": ["research_cache_only", "official_context_and_verified_derivative_bundle_not_proven"],
+    }
 
 
 def build_coverage_report(records: list[FeatureRecord]) -> dict:
