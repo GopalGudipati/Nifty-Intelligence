@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -47,13 +47,27 @@ class TestUpstoxReconnect(unittest.TestCase):
             update = reconciliation_update(response, interval="5minute", now=now)
             self.assertTrue(update["reconcile_pending"])
             self.assertFalse(update["last_reconcile"]["coverage_verified"])
-        verified = reconciliation_update({"http_status": 200, "coverage_verified": True},
+        verified = reconciliation_update({"http_status": 200, "coverage_verified": True, "session_date": "2026-12-28"},
                                          interval="5minute", now=now)
         self.assertTrue(verified["reconcile_pending"])
-        recovered = reconciliation_update({"http_status": 200, "coverage_verified": True},
+        recovered = reconciliation_update({"http_status": 200, "coverage_verified": True, "session_date": "2026-12-28"},
                                           interval="15minute", now=now,
-                                          previous=verified["coverage_by_interval"])
+                                          previous=verified["coverage_by_interval"],
+                                          previous_session=verified["coverage_session"])
         self.assertFalse(recovered["reconcile_pending"])
+        next_day = now + timedelta(days=1)
+        next_session = reconciliation_update(
+            {"http_status": 200, "coverage_verified": True, "session_date": "2026-12-29"},
+            interval="15minute", now=next_day, previous=recovered["coverage_by_interval"],
+            previous_session=recovered["coverage_session"],
+        )
+        self.assertTrue(next_session["reconcile_pending"])
+        self.assertNotIn("5minute", next_session["coverage_by_interval"])
+        stale_response = reconciliation_update(
+            {"http_status": 200, "coverage_verified": True, "session_date": "2026-12-28"},
+            interval="5minute", now=next_day,
+        )
+        self.assertFalse(stale_response["last_reconcile"]["coverage_verified"])
 
     def test_explicit_provider_status_and_jitter_cap(self):
         self.assertEqual(reconnect_http_status(SimpleNamespace(status_code=429)), 429)

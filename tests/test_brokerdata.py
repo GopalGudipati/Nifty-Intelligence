@@ -426,6 +426,7 @@ class TestBrokerEndpoints(unittest.TestCase):
                 patch("backend.upstox_readiness.fetch_nifty_session", return_value={"eligible": True}),
                 patch("backend.upstox_live.reconcile_session", return_value={
                     "http_status": 200, "status": "complete", "results": [], "coverage_verified": True,
+                    "session_date": datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat(),
                 }),
             ):
                 for interval, pending in (("5minute", True), ("15minute", False)):
@@ -454,6 +455,59 @@ class TestBrokerEndpoints(unittest.TestCase):
             self.assertEqual(self.client.post("/api/brokers/upstox/stream/reconcile", json={}).status_code, 409)
         self.assertEqual(self.client.post("/api/brokers/upstox/stream",
                                           json={"symbols": [None]}).status_code, 400)
+
+    def test_quiet_stream_expiry_cancels_and_cannot_close_replacement(self):
+        from db import Store
+
+        self.client.put("/api/broker-credentials", json={"provider": "upstox", "access_token": "token"})
+        store = Store(self.db_path)
+        row = store.broker_cred(0, "upstox")
+        expiry = (datetime.now(ZoneInfo("Asia/Kolkata")) + timedelta(hours=1)).isoformat()
+        store.save_broker_cred(0, "upstox", row["api_key_enc"], row["access_token_enc"],
+                               extra={"expires_at": expiry})
+        timers = []
+        instances = []
+
+        class FakeTimer:
+            def __init__(self, delay, callback):
+                self.delay, self.callback, self.cancelled = delay, callback, False
+                timers.append(self)
+
+            def start(self):
+                pass
+
+            def cancel(self):
+                self.cancelled = True
+
+        class QuietStream:
+            def __init__(self, token, on_message, on_error, on_close):
+                self.finished = threading.Event()
+                self.closed = False
+                instances.append(self)
+
+            def start(self, keys):
+                self.finished.wait(5)
+
+            def close(self):
+                self.closed = True
+                self.finished.set()
+
+        with (patch("brokerdata.UpstoxStream", QuietStream),
+              patch("backend.web.brokers.threading.Timer", FakeTimer)):
+            self.assertEqual(self.client.post("/api/brokers/upstox/stream",
+                                              json={"symbols": ["NIFTY"]}).status_code, 200)
+            self.assertGreater(timers[0].delay, 0)
+            timers[0].callback()
+            self.assertTrue(instances[0].closed)
+            self.assertFalse(self.client.get("/api/brokers/upstox/stream").get_json()["running"])
+            self.assertEqual(self.client.post("/api/brokers/upstox/stream",
+                                              json={"symbols": ["NIFTY"]}).status_code, 200)
+            self.assertTrue(timers[0].cancelled)
+            timers[0].callback()  # delayed callback from the expired generation
+            self.assertFalse(instances[1].closed)
+            self.client.delete("/api/brokers/upstox/stream")
+            self.assertTrue(instances[1].closed)
+            self.assertTrue(timers[1].cancelled)
 
     def test_upstox_status_and_missing_configuration(self):
         status = self.client.get("/api/brokers/upstox/status").get_json()
