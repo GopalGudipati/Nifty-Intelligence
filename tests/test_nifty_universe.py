@@ -148,6 +148,30 @@ class TestNiftyUniverse(unittest.TestCase):
         with self.assertRaises(BrokerInputError):
             history_coverage(store, 7, manifest, "5minute", "2026-11-01", DAY, now=NOW)
 
+    def test_51_key_coverage_excludes_future_receipts_for_all_intervals(self):
+        manifest = mapped()
+        with tempfile.TemporaryDirectory() as directory:
+            db = Store(str(Path(directory) / "store.db"))
+            for interval in ("day", "week", "5minute", "15minute"):
+                day = "2026-12-21" if interval == "week" else DAY
+                end = "2026-12-27" if interval == "week" else DAY
+                stamp = day + "T03:45:00+00:00"
+                row = {"date": stamp if interval in ("5minute", "15minute") else day,
+                       "session_date": day, "candle_start": stamp,
+                       "open": 100, "high": 104, "low": 99, "close": 101, "volume": 10}
+                for index, key in enumerate(manifest["instrument_keys"]):
+                    receipt = "2026-12-30T12:00:00+05:30" if index == 1 else NOW.isoformat()
+                    db.save_upstox_history(7, key, interval, [row], receipt)
+                report = history_coverage(db, 7, manifest, interval, day, end, now=NOW)
+                with self.subTest(interval=interval):
+                    self.assertEqual(len(report["instruments"]), 51)
+                    self.assertEqual(report["reference_bars"], 1)
+                    self.assertFalse(report["all_aligned"])
+                    self.assertFalse(report["coverage_verified"])
+                    self.assertEqual(report["instruments"][1]["excluded_ineligible"], 1)
+                    self.assertEqual(report["instruments"][1]["status"], "ineligible")
+                    self.assertEqual(report["instruments"][2]["status"], "aligned")
+
     def test_cli_writes_new_report_and_reads_database_without_mutation(self):
         members, rows = fixture()
         with tempfile.TemporaryDirectory() as directory:

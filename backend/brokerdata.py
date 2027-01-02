@@ -17,7 +17,7 @@ import base64
 import hashlib
 import math
 import re
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 
@@ -46,6 +46,24 @@ def upstox_token_expiry(now=None):
     now = (now or datetime.now(tz)).astimezone(tz)
     cutoff = now.replace(hour=3, minute=30, second=0, microsecond=0)
     return (cutoff if now < cutoff else cutoff + timedelta(days=1)).isoformat()
+
+
+def upstox_expiry_invalid(expires: object, *, now: datetime | None = None) -> bool:
+    """Known invalid/expired credentials must not be sent to the provider.
+
+    A manually provided token can have no known expiry; this is not evidence
+    that it is valid. Provider authorization remains authoritative.
+    """
+    if expires is None:
+        return False
+    if not isinstance(expires, str):
+        return True
+    try:
+        expiry = datetime.fromisoformat(expires)
+        reference = now or datetime.now(UTC)
+        return expiry.utcoffset() is None or reference.utcoffset() is None or expiry <= reference
+    except (TypeError, ValueError, OverflowError):
+        return True
 
 
 def _upstox_key(key):
