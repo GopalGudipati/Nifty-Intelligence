@@ -486,7 +486,7 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
 
     @bp.post("/api/brokers/upstox/stream/reconcile")
     def api_upstox_stream_reconcile():
-        from backend.brokerdata import BrokerError
+        from backend.brokerdata import BrokerAuthError, BrokerError
         from backend.upstox_live import reconcile_session, reconciliation_update
         from backend.upstox_readiness import fetch_nifty_session
 
@@ -524,8 +524,16 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
             if result.get("http_status") in (401, 403):
                 stop_stream(uid)
             return jsonify({**result, **update}), result["http_status"]
+        except BrokerAuthError:
+            if stream_states.get(uid) is state and state["generation"] == generation:
+                stop_stream(uid)
+            return jsonify(error="Upstox reconnect required"), 401
         except BrokerError as exc:
-            return _upstox_error(exc)
+            if stream_states.get(uid) is state and state["generation"] == generation:
+                state["reconcile_pending"] = True
+                state["coverage_by_interval"] = {}
+            status = 429 if "rate limit" in str(exc).lower() else 502
+            return jsonify(error="Upstox reconciliation failed"), status
         except Exception:
             return jsonify(error="Upstox reconciliation failed"), 502
 
