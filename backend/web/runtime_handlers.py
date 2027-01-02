@@ -17,7 +17,7 @@ import shutil
 import sqlite3
 import threading
 import time
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -1870,6 +1870,16 @@ def register_runtime_handlers(app, ctx):
         agg = request.args.get('agg', 'day').lower()
         if agg not in {'day', 'week', 'month'}:
             return (jsonify(error='agg must be day, week or month'), 400)
+        if request.args.get('source', '').lower() == 'upstox':
+            from backend.nifty_feed import NIFTY_SPOT_INSTRUMENT
+            from backend.upstox_history import cached_nifty_history
+
+            days = {'1D': 1, '1W': 7, '1M': 31, '6M': 183, '1Y': 365, '5Y': 1826}
+            span = days.get(request.args.get('range', '1M').upper())
+            if symbol.upper() != 'NIFTY' or agg != 'day' or span is None or fmt != 'ohlc':
+                return (jsonify(error='Upstox cached chart supports NIFTY daily OHLC and standard ranges'), 400)
+            return jsonify(cached_nifty_history(ctx.store, current_user_id(), NIFTY_SPOT_INSTRUMENT,
+                                               span, now=datetime.now(UTC)))
         if fmt == 'ohlc':
             series = ctx.market.ohlc(symbol, request.args.get('range', '1M'), agg=None if agg == 'day' else agg)
         else:
@@ -1893,15 +1903,30 @@ def register_runtime_handlers(app, ctx):
         if request.args.get('source', '').lower() == 'upstox' and sym == 'NIFTY':
             from backend.nifty_feed import NIFTY_SPOT_INSTRUMENT
             from backend.nifty_workflow import IST
-            from backend.upstox_history import forecast_from_authorized_history
+            from backend.brokerdata import BrokerAuthError
+            from backend.upstox_history import forecast_from_authorized_history, research_abstention
 
+            uid = current_user_id()
             now_ist = datetime.now(IST)
+            row = ctx.store.broker_cred(uid, 'upstox')
+            expires = ((row or {}).get('extra') or {}).get('expires_at')
+            try:
+                token = _broker_creds(uid, 'upstox').get('access_token')
+                if not token:
+                    raise BrokerAuthError('Upstox reconnect required')
+                if expires is not None:
+                    expiry_ts = datetime.fromisoformat(expires)
+                    if expiry_ts.utcoffset() is None or expiry_ts <= now_ist:
+                        raise BrokerAuthError('Upstox reconnect required')
+            except (BrokerAuthError, TypeError, ValueError):
+                return jsonify(symbol=sym, selected_horizon_days=horizon,
+                               **research_abstention('Upstox reconnect required'))
             end_d = (now_ist.date() - timedelta(days=1)).isoformat()
-            start_d = (now_ist.date() - timedelta(days=300)).isoformat()
+            start_d = (now_ist.date() - timedelta(days=550)).isoformat()
             res = forecast_from_authorized_history(
                 ctx.store, current_user_id(), NIFTY_SPOT_INSTRUMENT, 'day', start_d, end_d, now=now_ist
             )
-            return jsonify(symbol=sym, selected_horizon_days=horizon, **res)
+            return jsonify({**res, 'symbol': sym, 'selected_horizon_days': horizon})
         try:
             payload = get_prediction(sym, fresh=request.args.get('refresh') == '1')
         except ValueError as exc:
