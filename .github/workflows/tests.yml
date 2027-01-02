@@ -61,8 +61,10 @@ jobs:
           tests.test_nifty_feed
           tests.test_nifty_candles
           tests.test_upstox_history
+          tests.test_upstox_market_cache
           tests.test_upstox_live
           tests.test_upstox_readiness
+          tests.test_upstox_reconnect
           tests.test_nifty_logic
           tests.test_nifty_workflow
           tests.test_nifty_evaluation

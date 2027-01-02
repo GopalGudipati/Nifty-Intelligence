@@ -20,7 +20,10 @@ def completed_cache_bars(bars: list[dict], *, timeframe: str, origin: datetime) 
             if start.utcoffset() is None or received.utcoffset() is None:
                 continue
             start = start.astimezone(IST)
-            if row.get("session_date") != start.date().isoformat():
+            session_key = start.date()
+            if timeframe == "week":
+                session_key -= timedelta(days=start.weekday())
+            if row.get("session_date") != session_key.isoformat():
                 continue
             session_open = datetime.combine(start.date(), time(9, 15), IST)
             session_close = datetime.combine(start.date(), time(15, 30), IST)
