@@ -235,8 +235,22 @@ def fetch_quote(provider, symbol, creds, currency="INR", transport=None):
         if (not isinstance(price, (int, float)) or isinstance(price, bool)
                 or not math.isfinite(price) or price <= 0):
             raise BrokerError("upstox: no valid quote returned for instrument")
+        # Upstox V2 documents net_change as LTP minus the previous close.
+        # The independent OHLC close has different semantics; do not guess.
+        net_change = row.get("net_change")
+        change_pct = None
+        if isinstance(net_change, (int, float)) and not isinstance(net_change, bool):
+            try:
+                previous = float(price) - float(net_change)
+                if math.isfinite(previous) and previous > 0:
+                    candidate = 100.0 * float(net_change) / previous
+                    if math.isfinite(candidate):
+                        change_pct = candidate
+            except OverflowError:
+                pass
         depth = row.get("depth") or {}
         return {"symbol": symbol, "provider": provider, "price": float(price),
+                "change_pct": change_pct,
                 "instrument_key": instr, "ohlc": row.get("ohlc"),
                 "bid": (depth.get("buy") or [{}])[0].get("price"),
                 "ask": (depth.get("sell") or [{}])[0].get("price"),
