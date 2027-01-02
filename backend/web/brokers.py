@@ -355,7 +355,7 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
             def credentials_valid():
                 return expiry_ts is None or datetime.now(UTC) < expiry_ts
 
-            state = {"symbols": keys, "connected": False, "running": True,
+            state: dict = {"symbols": keys, "connected": False, "running": True,
                      "last_message_at": None, "last_error": None, "latest": {},
                      "live": live, "generation": 0, "attempts": 0,
                      "backoff_s": 0.0, "reconnecting": False, "reconcile_pending": False,
