@@ -11,6 +11,7 @@ from datetime import UTC, date, datetime
 from typing import Any, Protocol
 
 from backend.brokerdata import BrokerInputError
+from backend.nifty_cache_view import completed_cache_bars
 from backend.nifty_candles import IST
 from backend.nifty_feed import NIFTY_SPOT_INSTRUMENT
 from backend.upstox_history import CHUNK_DAYS, history_range
@@ -223,7 +224,8 @@ def history_coverage(
     No provider requests and no claim that the reference contains every
     exchange session/bar. No history before the snapshot proves membership.
     """
-    first, last = history_range(interval, start, end, now or datetime.now(UTC))
+    origin = now or datetime.now(UTC)
+    first, last = history_range(interval, start, end, origin)
     if (last - first).days >= CHUNK_DAYS[interval]:
         raise _invalid("coverage exceeds one bounded history chunk")
     keys = manifest.get("instrument_keys")
@@ -235,24 +237,29 @@ def history_coverage(
         return {"status": "blocked", "reason": "complete validated universe required",
                 "coverage_verified": False, "all_aligned": False, "instruments": []}
     start_date, end_date = first.isoformat(), last.isoformat()
-    reference = {row["date"] for row in store.load_upstox_history(
-        user_id, NIFTY_SPOT_INSTRUMENT, interval, start_date, end_date)}
+    def eligible(key: str) -> tuple[set[str], int]:
+        raw = store.load_upstox_history(user_id, key, interval, start_date, end_date)
+        rows = completed_cache_bars(raw, timeframe=interval, origin=origin)
+        return {row["date"] for row in rows}, len(raw) - len(rows)
+
+    reference, reference_excluded = eligible(NIFTY_SPOT_INSTRUMENT)
     diagnostics: list[dict[str, Any]] = []
     for key in keys:
-        observed = reference if key == NIFTY_SPOT_INSTRUMENT else {
-            row["date"] for row in store.load_upstox_history(user_id, key, interval, start_date, end_date)}
+        observed, excluded = ((reference, reference_excluded) if key == NIFTY_SPOT_INSTRUMENT else eligible(key))
         missing, extra = reference - observed, observed - reference
-        status = ("reference_unavailable" if not reference else
+        status = ("ineligible" if excluded else "reference_unavailable" if not reference else
                   "absent" if not observed else "misaligned" if missing or extra else "aligned")
         diagnostics.append({"instrument_key": key, "status": status, "observed_bars": len(observed),
+                            "excluded_ineligible": excluded,
                             "matched_reference_bars": len(reference & observed), "missing_reference_bars": len(missing),
                             "extra_bars": len(extra), "missing_sample": sorted(missing)[:10],
                             "extra_sample": sorted(extra)[:10]})
     aligned = bool(reference) and all(row["status"] == "aligned" for row in diagnostics)
     return {"status": "aligned_to_observed_reference" if aligned else "incomplete",
             "interval": interval, "from": start_date, "to": end_date,
-            "reference_bars": len(reference), "all_aligned": aligned, "coverage_verified": False,
+            "reference_bars": len(reference), "reference_excluded_ineligible": reference_excluded,
+            "all_aligned": aligned, "coverage_verified": False,
             "point_in_time_membership_verified": False,
             "historical_basket_only": not (start_date == end_date == manifest.get("snapshot_date")),
             "instruments": diagnostics,
-            "note": "NIFTY cached candles are an observed reference, not an official session calendar"}
+            "note": "Eligible completed NIFTY cache bars are an observed reference, not an official session calendar"}

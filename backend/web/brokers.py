@@ -80,7 +80,7 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
 
     @bp.get("/api/broker-quote")
     def api_broker_quote():
-        from backend.brokerdata import DEFAULT_TEST_SYMBOL, BrokerError, fetch_quote
+        from backend.brokerdata import DEFAULT_TEST_SYMBOL, BrokerAuthError, BrokerError, fetch_quote
 
         provider = (request.args.get("provider") or "").lower()
         symbol = (request.args.get("symbol") or "").upper()
@@ -100,14 +100,14 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
             q = fetcher(provider, symbol, creds,
                         currency=market.get(symbol)["currency"])
         except BrokerError as exc:
-            return jsonify(error=str(exc)), 502
+            return jsonify(error=str(exc)), (401 if provider == "upstox" and isinstance(exc, BrokerAuthError) else 502)
         except Exception:
             return jsonify(error="Broker quote request failed"), 502
         return jsonify(configured=True, **q)
 
     @bp.post("/api/broker-credentials/test")
     def api_broker_credential_test():
-        from backend.brokerdata import DEFAULT_TEST_SYMBOL, BrokerError, fetch_quote
+        from backend.brokerdata import DEFAULT_TEST_SYMBOL, BrokerAuthError, BrokerError, fetch_quote
 
         data = request.get_json(silent=True) or {}
         provider = str(data.get("provider", "")).lower()
@@ -120,7 +120,7 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
             q = fetcher(provider, symbol, creds,
                         currency=market.get(symbol)["currency"])
         except BrokerError as exc:
-            return jsonify(error=str(exc)), 502
+            return jsonify(error=str(exc)), (401 if provider == "upstox" and isinstance(exc, BrokerAuthError) else 502)
         except Exception:
             return jsonify(error="Broker quote request failed"), 502
         return jsonify(ok=True, **q)
@@ -169,19 +169,17 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
 
     @bp.get("/api/brokers/upstox/status")
     def api_upstox_status():
-        from backend.brokerdata import decrypt_secret
+        from backend.brokerdata import BrokerAuthError, upstox_expiry_invalid
 
-        row = store.broker_cred(current_user_id(), "upstox")
+        uid = current_user_id()
+        row = store.broker_cred(uid, "upstox")
         expires = ((row or {}).get("extra") or {}).get("expires_at")
-        expired = False
-        if expires:
-            try:
-                from zoneinfo import ZoneInfo
-                expired = datetime.fromisoformat(expires) <= datetime.now(ZoneInfo("Asia/Kolkata"))
-            except (TypeError, ValueError):
-                expires = None
-        connected = bool(row and decrypt_secret(row.get("access_token_enc"), current_app.secret_key)
-                         and not expired)
+        expired = upstox_expiry_invalid(expires)
+        try:
+            broker_creds(uid, "upstox")
+            connected = True
+        except BrokerAuthError:
+            connected = False
         client_id, client_secret, _ = _oauth_config()
         return jsonify(provider="upstox", connected=connected, configured=bool(row),
                        oauth_available=bool(client_id and client_secret), expired=expired,

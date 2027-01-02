@@ -1900,7 +1900,10 @@ def register_runtime_handlers(app, ctx):
             horizon = None
         if horizon not in HORIZONS:
             return (jsonify(error=f'horizon must be one of {list(HORIZONS)}'), 400)
-        if request.args.get('source', '').lower() == 'upstox' and sym == 'NIFTY':
+        if request.args.get('source', '').lower() == 'upstox':
+            if sym != 'NIFTY':
+                return (jsonify(error='Upstox research forecast currently supports NIFTY only',
+                                source='upstox', classification='NO_SIGNAL', predictions=[]), 400)
             from backend.brokerdata import BrokerAuthError
             from backend.nifty_feed import NIFTY_SPOT_INSTRUMENT
             from backend.nifty_workflow import IST
@@ -1908,17 +1911,9 @@ def register_runtime_handlers(app, ctx):
 
             uid = current_user_id()
             now_ist = datetime.now(IST)
-            row = ctx.store.broker_cred(uid, 'upstox')
-            expires = ((row or {}).get('extra') or {}).get('expires_at')
             try:
-                token = _broker_creds(uid, 'upstox').get('access_token')
-                if not token:
-                    raise BrokerAuthError('Upstox reconnect required')
-                if expires is not None:
-                    expiry_ts = datetime.fromisoformat(expires)
-                    if expiry_ts.utcoffset() is None or expiry_ts <= now_ist:
-                        raise BrokerAuthError('Upstox reconnect required')
-            except (BrokerAuthError, TypeError, ValueError):
+                _broker_creds(uid, 'upstox')
+            except BrokerAuthError:
                 return jsonify(symbol=sym, selected_horizon_days=horizon,
                                **research_abstention('Upstox reconnect required'))
             end_d = (now_ist.date() - timedelta(days=1)).isoformat()
@@ -4875,22 +4870,27 @@ def register_runtime_handlers(app, ctx):
         return jsonify(id=lid, removed=True)
 
     def _broker_creds(uid, provider):
-        from backend.brokerdata import BrokerError, decrypt_secret
+        from backend.brokerdata import BrokerAuthError, BrokerError, decrypt_secret, upstox_expiry_invalid
         row = ctx.store.broker_cred(uid, provider)
         if row is None:
             if provider == 'upstox':
-                from backend.brokerdata import BrokerAuthError
                 raise BrokerAuthError('upstox: connect in Settings')
             raise BrokerError(f'{provider} credentials not configured')
-        return {'api_key': decrypt_secret(row.get('api_key_enc'), app.secret_key), 'access_token': decrypt_secret(row.get('access_token_enc'), app.secret_key), 'client_id': row.get('client_id') or '', 'security_ids': (row.get('extra') or {}).get('security_ids') or {}}
+        access_token = decrypt_secret(row.get('access_token_enc'), app.secret_key)
+        extra = row.get('extra') or {}
+        if provider == 'upstox' and (not isinstance(access_token, str) or not access_token.strip()
+                                     or upstox_expiry_invalid(extra.get('expires_at'))):
+            raise BrokerAuthError('upstox: reconnect in Settings')
+        return {'api_key': decrypt_secret(row.get('api_key_enc'), app.secret_key), 'access_token': access_token,
+                'client_id': row.get('client_id') or '', 'security_ids': extra.get('security_ids') or {}}
 
     def _broker_list(uid):
-        from backend.brokerdata import PROVIDERS, mask
+        from backend.brokerdata import PROVIDERS, decrypt_secret, mask
         configured = {r['provider']: r for r in ctx.store.broker_creds(uid)}
         out = []
         for p in PROVIDERS:
             row = configured.get(p)
-            out.append({'provider': p, 'configured': row is not None, 'api_key_masked': mask(_broker_creds(uid, p)['api_key']) if row else None, 'client_id': (row or {}).get('client_id') or '', 'updated_at': (row or {}).get('updated_at')})
+            out.append({'provider': p, 'configured': row is not None, 'api_key_masked': mask(decrypt_secret(row.get('api_key_enc'), app.secret_key)) if row else None, 'client_id': (row or {}).get('client_id') or '', 'updated_at': (row or {}).get('updated_at')})
         return out
 
     _upstox_streams = {}

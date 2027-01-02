@@ -2,8 +2,10 @@ import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from backend.app_runtime import create_app
+from backend.brokerdata import encrypt_secret
 from backend.db import Store
 from backend.upstox_history import forecast_from_authorized_history, load_authorized_nifty_series
 
@@ -102,8 +104,6 @@ class TestUpstoxMarketCache(unittest.TestCase):
             self.assertEqual(history.status_code, 200)
             self.assertEqual(history.get_json()["series"], [])
             self.assertFalse(history.get_json()["coverage_verified"])
-            from backend.brokerdata import encrypt_secret
-
             store = Store(db_path)
             store.save_broker_cred(
                 0, "upstox", encrypt_secret("", app.secret_key),
@@ -113,6 +113,72 @@ class TestUpstoxMarketCache(unittest.TestCase):
             expired = client.get("/api/stocks/NIFTY/prediction?source=upstox").get_json()
             self.assertEqual(expired["classification"], "NO_SIGNAL")
             self.assertIn("reconnect", expired["reason"])
+            for bad_expiry in ("invalid", "2026-01-01T10:00:00", "2020-01-01T00:00:00+00:00"):
+                store.save_broker_cred(
+                    0, "upstox", encrypt_secret("", app.secret_key),
+                    encrypt_secret("fixture-only", app.secret_key),
+                    extra={"expires_at": bad_expiry},
+                )
+                status = client.get("/api/brokers/upstox/status").get_json()
+                self.assertFalse(status["connected"])
+                self.assertTrue(status["expired"])
+                self.assertEqual(client.get("/api/broker-credentials").status_code, 200)
+                with patch("backend.brokerdata.fetch_quote") as fetch_quote:
+                    resp = client.get("/api/broker-quote?provider=upstox&symbol=NIFTY")
+                    self.assertEqual(resp.status_code, 401)
+                    fetch_quote.assert_not_called()
+                with patch("backend.upstox_history.backfill_history") as backfill:
+                    resp = client.post("/api/brokers/upstox/candles/backfill", json={
+                        "instrument_keys": ["NSE_INDEX|Nifty 50"], "interval": "day",
+                        "from": "2026-01-01", "to": "2026-01-02",
+                    })
+                    self.assertEqual(resp.status_code, 401)
+                    backfill.assert_not_called()
+
+    def test_authenticated_cache_to_forecast_and_chart_no_cross_account_or_legacy_fallback(self):
+        class FrozenDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                frozen = datetime(2026, 9, 1, 10, 0, tzinfo=UTC)
+                return frozen.astimezone(tz) if tz else frozen.replace(tzinfo=None)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = str(Path(tmp) / "private.db")
+            app = create_app(db_path=db_path, start_live=False)
+            app.config["CSRF_ENABLED"] = True
+            store = Store(db_path)
+
+            def register(username):
+                client = app.test_client()
+                csrf = client.get("/api/auth/session").get_json()["csrf_token"]
+                result = client.post("/api/auth/register", json={
+                    "username": username, "password": "fixture-password",
+                }, headers={"X-CSRF-Token": csrf})
+                self.assertEqual(result.status_code, 201)
+                payload = result.get_json()
+                uid = payload["user"]["id"]
+                store.save_broker_cred(uid, "upstox", encrypt_secret("", app.secret_key),
+                                       encrypt_secret("fixture-only", app.secret_key), extra={})
+                return client, uid
+
+            a, uid_a = register("fixture_a")
+            b, _ = register("fixture_b")
+            self._seed_bars(store, uid_a, count=518)
+            forecast = "/api/stocks/NIFTY/prediction?source=upstox"
+            chart = "/api/stocks/NIFTY/history?source=upstox&format=ohlc&range=1M"
+            with patch("backend.web.runtime_handlers.datetime", FrozenDateTime):
+                mine = a.get(forecast).get_json()
+                self.assertEqual(mine["classification"], "OK")
+                self.assertEqual(len(mine["predictions"]), 4)
+                self.assertTrue(mine["research_only"])
+                self.assertFalse(mine["real"])
+                self.assertTrue(a.get(chart).get_json()["series"])
+                self.assertEqual(b.get(forecast).get_json()["classification"], "NO_SIGNAL")
+                self.assertEqual(b.get(chart).get_json()["series"], [])
+                unsupported = a.get("/api/stocks/RELIANCE/prediction?source=upstox")
+                self.assertEqual(unsupported.status_code, 400)
+                self.assertEqual(unsupported.get_json()["classification"], "NO_SIGNAL")
+                self.assertEqual(unsupported.get_json()["predictions"], [])
 
 
 if __name__ == "__main__":
