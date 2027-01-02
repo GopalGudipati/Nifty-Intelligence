@@ -7,6 +7,7 @@ from typing import Any
 
 from backend.brokerdata import BrokerAuthError, BrokerError, BrokerInputError, _upstox_key, fetch_upstox_candles
 from backend.db import Store
+from backend.nifty_cache_view import completed_cache_bars
 from backend.nifty_candles import IST, NORMALIZED_INTERVALS, normalize_upstox_candles, validate_normalized_interval
 
 MAX_INSTRUMENTS = 51
@@ -140,15 +141,18 @@ def read_history(
     *, now: datetime | None = None,
 ) -> dict:
     instrument = history_key(key)
-    first, last = history_range(interval, start, end, now or datetime.now(UTC))
+    reference = now or datetime.now(UTC)
+    first, last = history_range(interval, start, end, reference)
     if (last - first).days >= CHUNK_DAYS[interval]:
         raise BrokerInputError("upstox: cached read exceeds one bounded date chunk")
-    rows = store.load_upstox_history(user_id, instrument, interval, first.isoformat(), last.isoformat())
+    raw = store.load_upstox_history(user_id, instrument, interval, first.isoformat(), last.isoformat())
+    rows = completed_cache_bars(raw, timeframe=interval, origin=reference)
     return {
         "instrument_key": instrument, "interval": interval, "source": "upstox",
         "freshness_state": ("delayed" if NORMALIZED_INTERVALS[interval] is not None else "eod")
         if rows else "unavailable",
         "coverage_verified": False, "candles": rows,
+        "excluded_ineligible": len(raw) - len(rows),
     }
 
 
@@ -156,15 +160,26 @@ def load_authorized_nifty_series(
     store: Store, user_id: int, key: object, interval: str, start: object, end: object,
     *, now: datetime | None = None,
 ) -> dict:
-    """Load user-scoped cached Upstox candles for real forecasts without simulated fallback."""
-    data = read_history(store, user_id, key, interval, start, end, now=now)
-    candles = data["candles"]
-    if not candles:
+    """Load user-scoped cached Upstox candles for historical research without simulated fallback."""
+    reference = now or datetime.now(UTC)
+    instrument = history_key(key)
+    first, last = history_range(interval, start, end, reference)
+    if (last - first).days > 730:
+        raise BrokerInputError("upstox: forecast cache range exceeds two years")
+    candles = []
+    excluded = 0
+    for chunk in history_plan([instrument], interval, start, end, reference):
+        data = read_history(store, user_id, instrument, interval, chunk.start.isoformat(),
+                            chunk.end.isoformat(), now=reference)
+        candles.extend(data["candles"])
+        excluded += data["excluded_ineligible"]
+    if not candles or excluded:
         return {
             "ok": False,
             "status": "NO_SIGNAL",
-            "reason": "no authorized Upstox cached bars for requested range",
-            "instrument_key": data["instrument_key"],
+            "reason": ("ineligible Upstox cached bars" if excluded
+                       else "no authorized Upstox cached bars for requested range"),
+            "instrument_key": instrument,
             "interval": interval,
             "source": "upstox",
             "freshness_state": "unavailable",
@@ -176,10 +191,10 @@ def load_authorized_nifty_series(
         "ok": True,
         "status": "OK",
         "reason": "",
-        "instrument_key": data["instrument_key"],
+        "instrument_key": instrument,
         "interval": interval,
         "source": "upstox",
-        "freshness_state": data["freshness_state"],
+        "freshness_state": "delayed" if NORMALIZED_INTERVALS[interval] is not None else "eod",
         "closes": closes,
         "candles": candles,
     }
@@ -189,35 +204,59 @@ def forecast_from_authorized_history(
     store: Store, user_id: int, key: object, interval: str, start: object, end: object,
     *, min_bars: int = 120, now: datetime | None = None,
 ) -> dict:
-    """Run prediction solely from authorized user-scoped Upstox candles; abstain if missing."""
-    from backend.prediction import predict_symbol
-
-    series = load_authorized_nifty_series(store, user_id, key, interval, start, end, now=now)
+    """Uncalibrated historical research preview; never real trading eligibility."""
+    reference = now or datetime.now(UTC)
+    series = load_authorized_nifty_series(store, user_id, key, interval, start, end, now=reference)
+    if interval != "day":
+        return research_abstention("daily candles required for this forecast")
     if not series["ok"] or len(series["closes"]) < min_bars:
         reason = series["reason"] or f"insufficient Upstox bars ({len(series['closes'])} < {min_bars})"
-        return {
-            "classification": "NO_SIGNAL",
-            "reason": reason,
-            "source": "upstox",
-            "freshness_state": series["freshness_state"],
-            "real": True,
-            "predictions": [],
-        }
+        return research_abstention(reason, series["freshness_state"])
+    last_close = datetime.fromisoformat(series["candles"][-1]["close_ts"])
+    if reference - last_close > timedelta(days=7):
+        return research_abstention("Upstox historical cache is stale", "stale")
+    # Do not reuse the legacy shared forecast cache across private accounts.
+    from backend.prediction import _predict_symbol_uncached
+
     try:
-        pred = predict_symbol("NIFTY", series["closes"])
+        pred = _predict_symbol_uncached("NIFTY", series["closes"])
     except ValueError as exc:
-        return {
-            "classification": "NO_SIGNAL",
-            "reason": str(exc),
-            "source": "upstox",
-            "freshness_state": series["freshness_state"],
-            "real": True,
-            "predictions": [],
-        }
+        return research_abstention(str(exc), series["freshness_state"])
     return {
         **pred,
         "classification": "OK",
         "source": "upstox",
         "freshness_state": series["freshness_state"],
-        "real": True,
+        **_RESEARCH_ONLY,
     }
+
+
+_RESEARCH_ONLY = {
+    "real": False, "research_only": True, "experimental": True,
+    "calibrated": False, "coverage_verified": False, "orders_allowed": False,
+}
+
+
+def research_abstention(reason: str, freshness_state: str = "unavailable") -> dict:
+    return {
+        **_RESEARCH_ONLY, "classification": "NO_SIGNAL", "reason": reason,
+        "source": "upstox", "freshness_state": freshness_state, "predictions": [],
+    }
+
+
+def cached_nifty_history(store: Store, user_id: int, key: str, days: int, *, now: datetime) -> dict:
+    """Bounded user-owned daily chart projection; no broker or simulated fallback."""
+    end = now.astimezone(IST).date() - timedelta(days=1)
+    start = end - timedelta(days=days - 1)
+    candles = []
+    excluded = 0
+    for chunk in history_plan([key], "day", start.isoformat(), end.isoformat(), now):
+        data = read_history(store, user_id, key, "day", chunk.start.isoformat(), chunk.end.isoformat(), now=now)
+        candles.extend(data["candles"])
+        excluded += data["excluded_ineligible"]
+    return {
+        "series": candles, "source": "upstox", "format": "ohlc", "agg": "day",
+        "freshness_state": "eod" if candles else "unavailable", "coverage_verified": False,
+        "excluded_ineligible": excluded,
+    }
+
