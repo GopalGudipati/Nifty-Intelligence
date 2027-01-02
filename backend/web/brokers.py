@@ -6,6 +6,7 @@ import secrets
 import threading
 import time
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 from flask import Blueprint, current_app, g, jsonify, redirect, request, session, url_for
 
@@ -17,6 +18,13 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                              publish_event):
     """Build the broker API blueprint with app-owned storage and transports."""
     bp = Blueprint("brokers", __name__)
+
+    def invalidate_previous_session(state):
+        current = datetime.now(UTC).astimezone(ZoneInfo("Asia/Kolkata")).date().isoformat()
+        if state.get("coverage_session") not in (None, current):
+            state["coverage_by_interval"] = {}
+            state["coverage_session"] = None
+            state["reconcile_pending"] = True
 
     def _oauth_config():
         return (
@@ -345,11 +353,12 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
             def credentials_valid():
                 return expiry_ts is None or datetime.now(UTC) < expiry_ts
 
-            state = {"symbols": keys, "connected": False, "running": True,
+            state: dict = {"symbols": keys, "connected": False, "running": True,
                      "last_message_at": None, "last_error": None, "latest": {},
                      "live": live, "generation": 0, "attempts": 0,
                      "backoff_s": 0.0, "reconnecting": False, "reconcile_pending": False,
-                     "last_reconcile": None, "retry_status": None, "coverage_by_interval": {}}
+                     "last_reconcile": None, "retry_status": None, "coverage_by_interval": {},
+                     "coverage_session": None, "cancel_reconnect": reconnect.cancel}
 
             def active(generation):
                 return (stream_states.get(uid) is state and state["running"]
@@ -359,7 +368,21 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                 state["connected"] = False
                 state["reconcile_pending"] = True
                 state["coverage_by_interval"] = {}
+                state["coverage_session"] = None
                 state["generation"] = live.reset()
+
+            def expire_stream():
+                # The timer owns only its captured state; never close a replacement.
+                if stream_states.get(uid) is not state or not state["running"]:
+                    return
+                state["running"] = False
+                state["last_error"] = "Upstox reconnect required"
+                reconnect.cancel("credential_expired")
+                invalidate()
+                try:
+                    state["stream"].close()
+                except Exception:
+                    pass
 
             def make_stream():
                 generation = live.reset()
@@ -369,10 +392,7 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                     if not active(generation):
                         return
                     if not credentials_valid():
-                        state["running"] = False
-                        state["last_error"] = "Upstox reconnect required"
-                        reconnect.cancel("credential_expired")
-                        invalidate()
+                        expire_stream()
                         return
                     received = datetime.now(UTC)
                     state["connected"] = True
@@ -399,14 +419,17 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
 
             state["stream"] = make_stream()
             stream_states[uid] = state
+            if expiry_ts is not None:
+                timer = threading.Timer(max(0.0, (expiry_ts - datetime.now(UTC)).total_seconds()), expire_stream)
+                timer.daemon = True
+                state["expiry_timer"] = timer
+                timer.start()
 
             def run_stream():
                 attempts = 0
                 while stream_states.get(uid) is state and state["running"]:
                     if not credentials_valid():
-                        reconnect.cancel("credential_expired")
-                        state["running"] = False
-                        state["last_error"] = "Upstox reconnect required"
+                        expire_stream()
                         break
                     state["retry_status"] = None
                     current_stream = state["stream"]
@@ -448,7 +471,15 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                         state["reconcile_pending"] = True
                         state["stream"] = make_stream()
 
-            threading.Thread(target=run_stream, daemon=True).start()
+            def run_and_cleanup():
+                try:
+                    run_stream()
+                finally:
+                    timer = state.get("expiry_timer")
+                    if timer is not None:
+                        timer.cancel()
+
+            threading.Thread(target=run_and_cleanup, daemon=True).start()
             return jsonify(started=True, symbols=keys)
         except BrokerError as exc:
             return _upstox_error(exc)
@@ -463,6 +494,7 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                            market_data_stale=True, observations={}, sampled_candles=[],
                            nifty_readiness={"data_valid": False, "classification": "NO_SIGNAL",
                                             "reason": "Upstox stream not running"})
+        invalidate_previous_session(state)
         projected = state["live"].snapshot(now=datetime.now(UTC), connected=state["connected"])
         if state.get("reconcile_pending"):
             projected["market_data_stale"] = True
@@ -517,7 +549,8 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                     or not state["running"]):
                 return jsonify(error="stream changed during reconciliation; retry with current stream"), 409
             update = reconciliation_update(result, interval=data["interval"], now=datetime.now(UTC),
-                                           previous=state.get("coverage_by_interval"))
+                                           previous=state.get("coverage_by_interval"),
+                                           previous_session=state.get("coverage_session"))
             state.update(update)
             if result.get("http_status") in (401, 403):
                 stop_stream(uid)
@@ -555,12 +588,14 @@ def create_brokers_blueprint(*, store, market, broker_fetcher, broker_creds,
                 _upstox_date(expiry)
             except BrokerInputError:
                 return jsonify(error="expiry must use YYYY-MM-DD"), 400
+        invalidate_previous_session(state)
         if state.get("reconcile_pending"):
             return jsonify(data_valid=False, classification="NO_SIGNAL",
                            reason="Upstox reconnect coverage unverified")
         generation = state["generation"]
 
         def snapshot():
+            invalidate_previous_session(state)
             if (stream_states.get(uid) is not state or state["generation"] != generation
                     or not state["running"] or state.get("reconcile_pending")):
                 return {}

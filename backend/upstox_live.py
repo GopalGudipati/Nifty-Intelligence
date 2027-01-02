@@ -267,7 +267,8 @@ def reconcile_session(
     coverage = (not error and set(instruments) == set(subscribed)
                 and len(results) == len(instruments) and all(row["coverage_verified"] for row in results))
     return {"status": "blocked" if error else "complete", "error": error,
-            "http_status": http_status, "coverage_verified": coverage, "results": results}
+            "http_status": http_status, "coverage_verified": coverage, "results": results,
+            "session_date": session}
 
 
 class BoundedReconnectController:
@@ -340,15 +341,20 @@ def reconnect_http_status(error: object) -> int | None:
 
 def reconciliation_update(
     result: dict, *, interval: str, now: datetime, previous: dict | None = None,
+    previous_session: str | None = None,
 ) -> dict:
-    """Both candle intervals need verified coverage within the same generation."""
-    verified = result.get("http_status") == 200 and result.get("coverage_verified") is True
-    coverage = {**(previous or {}), interval: verified}
+    """Both intervals must prove coverage in the same exchange session and generation."""
+    session = now.astimezone(IST).date().isoformat()
+    verified = (result.get("http_status") == 200 and result.get("coverage_verified") is True
+                and result.get("session_date") == session)
+    coverage = {**(previous or {})} if previous_session == session else {}
+    coverage[interval] = verified
     return {
         "coverage_by_interval": coverage,
+        "coverage_session": session,
         "reconcile_pending": not all(coverage.get(item) is True for item in ("5minute", "15minute")),
         "last_reconcile": {
             "at": now.isoformat(), "interval": interval, "status": result.get("status"),
-            "coverage_verified": verified,
+            "coverage_verified": verified, "session_date": session,
         },
     }

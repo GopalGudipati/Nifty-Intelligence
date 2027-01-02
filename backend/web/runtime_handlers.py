@@ -4899,10 +4899,23 @@ def register_runtime_handlers(app, ctx):
         state = _upstox_streams.pop(uid, None)
         if state:
             state['running'] = state['connected'] = False
+            timer = state.get('expiry_timer')
+            if timer is not None:
+                timer.cancel()
+            cancel = state.get('cancel_reconnect')
+            if cancel is not None:
+                cancel('stream_stopped')
             try:
                 state['stream'].close()
             except Exception:
                 pass
+
+    def _stop_all_upstox_streams():
+        for uid in list(_upstox_streams):
+            _stop_upstox_stream(uid)
+
+    if ctx.start_live:
+        atexit.register(_stop_all_upstox_streams)
 
     def _upstox_error(exc):
         from backend.brokerdata import BrokerAuthError, BrokerInputError
